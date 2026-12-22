@@ -1,7 +1,10 @@
+/* eslint-disable react-hooks/immutability -- shared values do Reanimated são mutados em worklets por design */
 // Folhas e modais do Chat: lista de conversas, modelo/provedor/esforço, menu "mais", ações, limites, tarefas, captura, desfazer.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
+  useWindowDimensions,
   FlatList,
   Pressable,
   RefreshControl,
@@ -13,6 +16,9 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { scheduleOnRN } from 'react-native-worklets';
+import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { Input, SegmentedControl } from '@/components/ui';
@@ -42,6 +48,94 @@ const ago = (iso?: string) => {
   if (d < 86400 * 7) return Math.floor(d / 86400) + ' d';
   return new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 };
+
+// ---------- drawer lateral (esquerda) ----------
+// Desliza da borda esquerda (~85% da largura), backdrop acoplado ao deslocamento; fecha arrastando para a esquerda ou tocando fora.
+function SideDrawer({ visible, title, onClose, right, children }: {
+  visible: boolean;
+  title: string;
+  onClose: () => void;
+  right?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const { width: winW } = useWindowDimensions();
+  const W = Math.round(winW * 0.85);
+  const [mounted, setMounted] = useState(visible);
+  const x = useSharedValue(-W); // 0 = aberto, -W = fechado
+  const unmount = useCallback(() => setMounted(false), []);
+
+  useEffect(() => {
+    if (visible) {
+      setMounted(true); // eslint-disable-line react-hooks/set-state-in-effect
+      x.value = -W;
+      x.value = withTiming(0, { duration: 280, easing: Easing.out(Easing.cubic) });
+    } else if (mounted) {
+      x.value = withTiming(-W, { duration: 220, easing: Easing.in(Easing.cubic) }, (fin) => {
+        if (fin) scheduleOnRN(unmount);
+      });
+    }
+  }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX(-12)
+        .failOffsetY([-16, 16])
+        .onUpdate((e) => {
+          x.value = Math.min(0, e.translationX);
+        })
+        .onEnd((e) => {
+          if (e.translationX < -W * 0.28 || e.velocityX < -600) scheduleOnRN(onClose);
+          else x.value = withSpring(0, { damping: 28, stiffness: 320 });
+        }),
+    [W, onClose, x],
+  );
+
+  const panelStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+  const scrimStyle = useAnimatedStyle(() => ({ opacity: interpolate(x.value, [-W, 0], [0, 1], 'clamp') }));
+
+  if (!mounted) return null;
+  return (
+    <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.42)' }, scrimStyle]}>
+          <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel="Fechar conversas" />
+        </Animated.View>
+        <GestureDetector gesture={pan}>
+          <Animated.View
+            style={[
+              {
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: 0,
+                width: W,
+                backgroundColor: t.bg,
+                borderTopRightRadius: 24,
+                borderBottomRightRadius: 24,
+                overflow: 'hidden',
+                paddingTop: insets.top + 8,
+                shadowColor: '#000',
+                shadowOpacity: 0.3,
+                shadowRadius: 20,
+              },
+              panelStyle,
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 6, gap: 8 }}>
+              <Text style={{ flex: 1, color: t.text, fontSize: 22, fontWeight: '700', letterSpacing: -0.4 }}>{title}</Text>
+              {right}
+              <IconBtn icon="close" size={18} color={t.muted} label="Fechar" onPress={onClose} />
+            </View>
+            {children}
+          </Animated.View>
+        </GestureDetector>
+      </GestureHandlerRootView>
+    </Modal>
+  );
+}
 
 // ---------- lista de conversas ----------
 export function ChatListSheet({
@@ -191,12 +285,10 @@ export function ChatListSheet({
   };
 
   return (
-    <Sheet
+    <SideDrawer
       visible={visible}
       title="Conversas"
       onClose={onClose}
-      scroll={false}
-      full
       right={
         <IconBtn
           icon="create-outline"
@@ -369,7 +461,7 @@ export function ChatListSheet({
           </View>
         </View>
       ) : null}
-    </Sheet>
+    </SideDrawer>
   );
 }
 
