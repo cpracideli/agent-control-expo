@@ -1,13 +1,13 @@
 // Peças da tela Memória: campos, busca, visualizador, editor e "Sugerir mudança".
 import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
 import { SegmentedControl } from '@/components/ui';
 import { Md } from '@/components/chat/Md';
 import { Chip, Label, Sheet, SmallBtn, confirmAsk, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import { AREA_OPTIONS, LOCAL_TYPES, SuggestItem, suggestChange } from '@/lib/memory/api';
+import { useNavigateScreen } from '@/lib/ops/nav';
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   const ops = useOpsStyles();
@@ -109,9 +109,7 @@ export function Editor({ initial, local, onSave, onClose }: { initial: any; loca
   const set = (k: string) => (val: string) => setV((cur: any) => ({ ...cur, [k]: val }));
   const isNew = !initial.exists;
   const dirty = JSON.stringify(v) !== JSON.stringify(initial);
-  const handleClose = async () => {
-    if (!dirty || (await confirmAsk('Descartar alterações não salvas?', '', 'Descartar'))) onClose();
-  };
+  const beforeClose = async () => !dirty || (await confirmAsk('Descartar alterações não salvas?', '', 'Descartar'));
   const previewText = local ? (isNew ? v.body : v.raw) : v.body;
 
   const validate = () => {
@@ -138,7 +136,8 @@ export function Editor({ initial, local, onSave, onClose }: { initial: any; loca
       visible
       full
       title={isNew ? 'Nova' : 'Editar'}
-      onClose={handleClose}
+      onClose={onClose}
+      beforeClose={beforeClose}
       right={<SmallBtn variant="primary" label="Salvar" busy={busy} onPress={submit} />}
     >
       <SegmentedControl
@@ -188,7 +187,7 @@ export function Editor({ initial, local, onSave, onClose }: { initial: any; loca
 // ---------- sugerir mudança ----------
 export function SuggestSheet({ item, onClose }: { item: SuggestItem; onClose: () => void }) {
   const toast = useToast();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const ops = useOpsStyles();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -197,7 +196,7 @@ export function SuggestSheet({ item, onClose }: { item: SuggestItem; onClose: ()
     try {
       const id = await suggestChange(item, text);
       onClose();
-      router.push({ pathname: '/chat', params: { chat: id } } as any);
+      navigateScreen('chat', { chat: id });
     } catch (e: any) { toast(e?.message || 'Erro', 'err'); setBusy(false); }
   };
   return (

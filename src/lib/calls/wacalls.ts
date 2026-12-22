@@ -175,8 +175,17 @@ function syncConnection() {
   const want = refs > 0 && state.serviceStatus.running;
   if (want && !sse) {
     refreshSessions();
-    sse = openSSE(getBaseUrl() + '/api' + BASE + '/api/events?clientId=' + enc(clientId), (m) => { if (!state.sseConnected) set({ sseConnected: true }); onEvent(m); });
-    set({ sseConnected: true });
+    sse = openSSE(
+      () => getBaseUrl() + '/api' + BASE + '/api/events?clientId=' + enc(clientId),
+      (m) => {
+        if (!state.sseConnected) set({ sseConnected: true });
+        onEvent(m);
+      },
+      {
+        onOpen: () => set({ sseConnected: true }),
+        onError: () => set({ sseConnected: false }),
+      },
+    );
   } else if (!want && sse) {
     sse.close(); sse = null; set({ sseConnected: false });
   }

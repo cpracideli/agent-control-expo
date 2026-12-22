@@ -1,7 +1,7 @@
 // Centro de Comando: sub-abas "Hoje" (tela HojeScreen reutilizada) e "Fluxo ao Vivo" (traces).
 // Porte de pages/Command.jsx. Params da rota: tab ('hoje' | 'flow'), botId, chat, scope, trace/id
 // (também aceita o formato gerado por hashToRoute para #/command/flow/ID e #/traces).
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { SFSymbol } from 'sf-symbols-typescript';
@@ -22,23 +22,22 @@ export default function CommandScreen() {
   const [route, setRoute] = useState<TraceRoute>({ tab: parsed.tab, chatId: parsed.chatId, scope: parsed.scope, traceId: parsed.traceId });
   const [focusBotId, setFocusBotId] = useState(parsed.botId);
   const [flowRunning, setFlowRunning] = useState<number | null>(null);
-  const lastKey = useRef(routeKey(route) + '|' + parsed.botId);
+  const incomingKey = routeKey(parsed) + '|' + parsed.botId;
+  const [lastKey, setLastKey] = useState(incomingKey);
 
   // Navegação externa (outra tela fez push/setParams em /command)
-  const incomingKey = routeKey(parsed) + '|' + parsed.botId;
-  useEffect(() => {
-    if (incomingKey === lastKey.current) return;
-    lastKey.current = incomingKey;
+  if (incomingKey !== lastKey) {
+    setLastKey(incomingKey);
     setRoute({ tab: parsed.tab, chatId: parsed.chatId, scope: parsed.scope, traceId: parsed.traceId });
     setFocusBotId(parsed.botId);
-  }, [incomingKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
-  const applyRoute = useCallback((next: TraceRoute, botId: string) => {
-    lastKey.current = routeKey(next) + '|' + botId;
+  const applyRoute = (next: TraceRoute, botId: string) => {
+    setLastKey(routeKey(next) + '|' + botId);
     setRoute(next);
     setFocusBotId(botId);
     router.setParams(routeToParams(next, botId) as any);
-  }, [router]);
+  };
 
   const openTab = (tab: 'hoje' | 'flow') => {
     haptic.selection();
@@ -46,12 +45,12 @@ export default function CommandScreen() {
     applyRoute({ tab, chatId: '', scope: 'run', traceId: '' }, '');
   };
 
-  const onRouteChange = useCallback((next: Omit<TraceRoute, 'tab'>) => {
+  const onRouteChange = (next: Omit<TraceRoute, 'tab'>) => {
     const chatId = next.chatId ?? '';
     const traceId = next.traceId ?? '';
     const scope = next.scope || (chatId ? (traceId ? 'run' : 'chat') : 'run');
     applyRoute({ tab: 'flow', chatId, scope, traceId }, chatId ? '' : focusBotId);
-  }, [applyRoute, focusBotId]);
+  };
 
   const bots = useLoad(() => tracesApi.bots(), [], 60000);
   // Contagem ao vivo para o selo da aba enquanto "Hoje" está aberta (no Fluxo vem do próprio stream).

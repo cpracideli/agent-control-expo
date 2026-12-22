@@ -2,11 +2,12 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/constants/theme';
+import { useAuth } from '@/lib/auth';
 import { coolifyApi } from '@/lib/envs/api';
 import { useAction, useLoad } from '@/lib/ops/util';
 import { NativeIcon, haptic } from '@/components/glass';
 import { Button, Card, GlassPill, Input, SectionHeader, SegmentedControl } from '@/components/ui';
-import { ErrorLine, Label, Sheet, SmallBtn, Skeleton, ToastHost, confirmAsk, kitStyles, mono, useToast } from '@/components/ops/kit';
+import { Empty, ErrorLine, Label, Sheet, SmallBtn, Skeleton, ToastHost, confirmAsk, kitStyles, mono, useToast } from '@/components/ops/kit';
 import EnvRow from '@/components/envs/EnvRow';
 import VaultTab from '@/components/envs/VaultTab';
 
@@ -28,14 +29,15 @@ function Inner() {
       <View style={s.segWrap}>
         <SegmentedControl options={TABS} value={tab} onChange={setTab} />
       </View>
-      {tab === 'vault' ? <VaultTab /> : <EnvList toast={toast} />}
+      {tab === 'vault' ? <VaultTab /> : <EnvList toast={toast} onGoVault={() => setTab('vault')} />}
     </View>
   );
 }
 
-function EnvList({ toast }: { toast: (t: string, k?: 'ok' | 'err') => void }) {
+function EnvList({ toast, onGoVault }: { toast: (t: string, k?: 'ok' | 'err') => void; onGoVault: () => void }) {
   const t = useTheme();
-  const envs = useLoad(() => coolifyApi.envs(), []);
+  const { coolify } = useAuth();
+  const envs = useLoad(coolify ? () => coolifyApi.envs() : null, [coolify]);
   const [filter, setFilter] = useState('');
   const [pending, setPending] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -45,10 +47,30 @@ function EnvList({ toast }: { toast: (t: string, k?: 'ok' | 'err') => void }) {
   const [busy, run] = useAction(toast);
 
   const list = useMemo(
-    () => (envs.data || []).filter((e) => e.key.toLowerCase().includes(filter.toLowerCase())).sort((a, b) => a.key.localeCompare(b.key)),
+    () =>
+      (Array.isArray(envs.data) ? envs.data : [])
+        .filter((e) => String(e?.key || '').toLowerCase().includes(filter.toLowerCase()))
+        .sort((a, b) => String(a?.key || '').localeCompare(String(b?.key || ''))),
     [envs.data, filter],
   );
   const vis = more ? list : list.slice(0, 30);
+
+  if (!coolify) {
+    return (
+      <View style={s.listContent}>
+        <Card>
+          <Empty
+            icon="server-outline"
+            tone="muted"
+            title="Coolify não configurado"
+            text="As variáveis de ambiente e o deploy do container só ficam disponíveis quando a integração com o Coolify está configurada. Use o Cofre dos Bots para salvar chaves e segredos."
+          >
+            <SmallBtn variant="primary" icon="lock-closed-outline" label="Abrir Cofre dos Bots" onPress={onGoVault} />
+          </Empty>
+        </Card>
+      </View>
+    );
+  }
 
   const applyRestart = async () => {
     if (!(await confirmAsk('Aplicar variáveis', 'Reiniciar o agente para aplicar as variáveis?', 'Reiniciar'))) return;
@@ -87,8 +109,9 @@ function EnvList({ toast }: { toast: (t: string, k?: 'ok' | 'err') => void }) {
     <>
       <FlatList
         data={vis}
-        keyExtractor={(e) => e.uuid + (e.value || '')}
+        keyExtractor={(e) => e.uuid || e.key}
         renderItem={({ item }) => <EnvRow e={item} onSaved={saved} />}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={s.listContent}
         keyboardShouldPersistTaps="handled"
         refreshControl={

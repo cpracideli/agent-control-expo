@@ -44,8 +44,14 @@ export function nextCronRun(expr?: string): string | null {
   d.setSeconds(0, 0);
   d.setMinutes(d.getMinutes() + 1);
   for (let i = 0; i < 44640; i++) {
-    if (matchField(m, d.getMinutes(), 0, 59) && matchField(h, d.getHours(), 0, 23) && matchField(dom, d.getDate(), 1, 31)
-      && matchField(mon, d.getMonth() + 1, 1, 12) && matchField(dow, d.getDay(), 0, 7)) return d.toISOString();
+    const dowVal = d.getDay();
+    if (
+      matchField(m, d.getMinutes(), 0, 59) &&
+      matchField(h, d.getHours(), 0, 23) &&
+      matchField(dom, d.getDate(), 1, 31) &&
+      matchField(mon, d.getMonth() + 1, 1, 12) &&
+      (matchField(dow, dowVal, 0, 7) || (dowVal === 0 && matchField(dow, 7, 0, 7)))
+    ) return d.toISOString();
     d.setMinutes(d.getMinutes() + 1);
   }
   return null;

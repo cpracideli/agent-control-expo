@@ -6,31 +6,32 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon } from '@/components/glass';
 import { formatDuration, formatPeer, useRingHaptics, useWaCalls, waActions } from '@/lib/calls/wacalls';
-import { SmallBtn, ToastHost, useToast } from '@/components/ops/kit';
-
-function Notice() {
-  const wa = useWaCalls(false);
-  const toast = useToast();
-  useEffect(() => { if (wa.notice) { toast(wa.notice); waActions.clearNotice(); } }, [wa.notice, toast]);
-  return null;
-}
+import { SmallBtn } from '@/components/ops/kit';
 
 export default function WaCallsGlobal() {
   const t = useTheme();
   const wa = useWaCalls(true);
   const insets = useSafeAreaInsets();
-  const [, tick] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   useRingHaptics(Boolean(wa.incoming));
+
   useEffect(() => {
     if (!wa.activeCall) return undefined;
-    const id = setInterval(() => tick((n) => n + 1), 1000);
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, [wa.activeCall]);
+
+  useEffect(() => {
+    if (!wa.notice) return undefined;
+    const id = setTimeout(() => waActions.clearNotice(), 4000);
+    return () => clearTimeout(id);
+  }, [wa.notice]);
+
   const inc = wa.incoming;
   const ac = wa.activeCall;
+
   return (
-    <ToastHost>
-      <Notice />
+    <>
       <Modal visible={Boolean(inc)} transparent animationType="fade" onRequestClose={() => waActions.rejectIncoming()} statusBarTranslucent>
         <View
           style={[
@@ -58,12 +59,19 @@ export default function WaCallsGlobal() {
         <GlassSurface style={[s.banner, { top: insets.top + 8, borderColor: t.ok + '66' }]}>
           <View style={[s.dot, { backgroundColor: t.ok }]} />
           <Text style={{ color: t.text, flex: 1, fontWeight: '700', fontSize: 14 }} numberOfLines={1}>
-            {formatPeer(ac.peer)} · {ac.connectedAt ? formatDuration(Date.now() - ac.connectedAt) : ac.status}
+            {formatPeer(ac.peer)} · {ac.connectedAt ? formatDuration(Math.max(0, nowMs - ac.connectedAt)) : ac.status}
           </Text>
           <SmallBtn variant="danger" icon="call" sf="phone.down.fill" label="Desligar" onPress={() => waActions.hangupCall()} />
         </GlassSurface>
+      ) : wa.notice ? (
+        <GlassSurface style={[s.banner, { top: insets.top + 8, borderColor: t.border }]}>
+          <NativeIcon sf="phone.fill" fallback="call-outline" size={15} color={t.accent} />
+          <Text style={{ color: t.text, flex: 1, fontWeight: '500', fontSize: 13.5 }} numberOfLines={2}>
+            {wa.notice}
+          </Text>
+        </GlassSurface>
       ) : null}
-    </ToastHost>
+    </>
   );
 }
 

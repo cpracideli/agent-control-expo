@@ -1,10 +1,11 @@
 // Editor visual de workflows: lista de blocos (reordenar, inserir, remover), inspetor e destaque da execução ao vivo.
-import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
 import { Card, GlassPill, Input, SectionHeader } from '@/components/ui';
+import { useInTab } from '@/components/TabScreenWrap';
 import { botsApi, schedApi } from '@/lib/bots/api';
 import { useAction, useLoad } from '@/lib/ops/util';
 import { Badge, Chip, ErrorLine, IconBtn, Sheet, SmallBtn, ToastHost, confirmAsk, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
@@ -20,26 +21,49 @@ function Inner() {
   const t = useTheme();
   const ops = useOpsStyles();
   const insets = useSafeAreaInsets();
+  const inTab = useInTab();
   const toast = useToast();
   const wfs = useLoad(() => schedApi.workflows(), [], 30000);
   const bots = useLoad(() => botsApi.bots(), []);
-  const runsQ = useLoad(() => schedApi.workflowRuns(), [], 2000);
+  const [fastPoll, setFastPoll] = useState(false);
+  const runsQ = useLoad(() => schedApi.workflowRuns(), [fastPoll], fastPoll ? 2000 : 20000);
   const [sel, setSel] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [cur, setCur] = useState(0);
   const [inspector, setInspector] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [busy, act] = useAction(toast);
+  const lastWfIdRef = useRef<string | null>(null);
 
-  const list: any[] = Array.isArray(wfs.data) ? wfs.data : [];
-  useEffect(() => { if (!sel && !dirty && list.length) setSel(list[0].id); }, [list, sel, dirty]);
+  const list: any[] = useMemo(() => (Array.isArray(wfs.data) ? wfs.data : []), [wfs.data]);
+  const firstId = list[0]?.id || null;
+  if (!sel && !dirty && firstId) {
+    setSel(firstId);
+  }
   const wf = list.find((w) => w.id === sel);
   useEffect(() => {
-    if (wf && !dirty) { setDraft({ id: wf.id, name: wf.name, cron: wf.trigger?.cron || '', steps: JSON.parse(JSON.stringify(wf.steps || [])) }); setCur(0); }
+    if (!wf || dirty) return;
+    const isNewWf = lastWfIdRef.current !== wf.id;
+    lastWfIdRef.current = wf.id;
+    const nextDraft: Draft = {
+      id: wf.id,
+      name: wf.name,
+      cron: wf.trigger?.cron || '',
+      steps: JSON.parse(JSON.stringify(wf.steps || [])),
+    };
+    const raf = requestAnimationFrame(() => {
+      setDraft(nextDraft);
+      if (isNewWf) setCur(0);
+    });
+    return () => cancelAnimationFrame(raf);
   }, [wf, dirty]);
 
-  const runs: any[] = Array.isArray(runsQ.data) ? runsQ.data : [];
-  const run = useMemo(() => (draft?.id ? runs.filter((r) => r.workflowId === draft.id).sort((a, b) => String(b.started).localeCompare(String(a.started)))[0] : null), [runs, draft?.id]);
+  const runs: any[] = useMemo(() => (Array.isArray(runsQ.data) ? runsQ.data : []), [runsQ.data]);
+  const hasActiveRun = runs.some((r) => r?.status === 'running' || r?.status === 'waiting_approval');
+  if (hasActiveRun !== fastPoll) {
+    setFastPoll(hasActiveRun);
+  }
+  const run = useMemo(() => (draft?.id ? runs.filter((r) => r.workflowId === draft.id).sort((a, b) => String(b.started).localeCompare(String(a.started)))[0] : null), [runs, draft]);
   const stat = (i: number) => {
     if (!run || dirty) return '';
     const log = run.stepLogs?.[i];
@@ -178,7 +202,7 @@ function Inner() {
       <Sheet visible={Boolean(inspector && step)} full title={step ? 'Bloco: ' + step.name : 'Bloco'} onClose={() => setInspector(false)}>
         {step && draft ? (
           <>
-            <StepFields step={step} bots={bots.data || []} onPatch={(p) => patchStep(cur, p)} />
+            <StepFields step={step} bots={Array.isArray(bots.data) ? bots.data : []} onPatch={(p) => patchStep(cur, p)} />
             {draft.steps.length > 1 ? (
               <SmallBtn variant="danger" icon="trash-outline" label="Remover bloco" onPress={() => { setSteps(draft.steps.filter((_, j) => j !== cur)); setCur(0); setInspector(false); }} />
             ) : null}
@@ -188,7 +212,18 @@ function Inner() {
       </Sheet>
 
       {draft ? (
-        <View pointerEvents="box-none" style={[s.barWrap, { bottom: Math.max(insets.bottom, 12) }]}>
+        <View
+          pointerEvents="box-none"
+          style={[
+            s.barWrap,
+            {
+              bottom:
+                inTab && Platform.OS === 'ios'
+                  ? Math.max(insets.bottom, 84) + 8
+                  : Math.max(insets.bottom, 12),
+            },
+          ]}
+        >
           <GlassSurface style={s.bar}>
             <Text style={[ops.muted, { flex: 1 }]} numberOfLines={1}>{dirty ? 'Alterações não salvas' : run ? 'Última: ' + run.status : 'Salvo'}</Text>
             {draft.id ? <IconBtn icon="trash-outline" label="Remover workflow" color={t.danger} onPress={remove} /> : null}

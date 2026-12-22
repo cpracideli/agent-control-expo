@@ -74,9 +74,13 @@ export function Meter({
 }) {
   const t = useTheme();
   const s = useUsageStyles();
+  const [nowMs] = useState(() => Date.now());
   // Janela já renovada: o percentual guardado é da janela antiga, então não mostra.
-  const expired = Boolean(resetsAt) && new Date(resetsAt!).getTime() <= Date.now();
-  const p = expired ? 0 : Math.max(0, Math.min(100, percent ?? 0));
+  const resetTs = resetsAt ? new Date(resetsAt).getTime() : NaN;
+  const expired = Number.isFinite(resetTs) && resetTs <= nowMs;
+  const rawNum = percent == null ? NaN : Number(percent);
+  const hasVal = !expired && Number.isFinite(rawNum);
+  const p = hasVal ? Math.max(0, Math.min(100, rawNum)) : 0;
   const lv = level(p);
   const color = resolveKindColor(t, lv);
   return (
@@ -86,7 +90,7 @@ export function Meter({
           {label}
         </Text>
         <Text style={s.meterVal}>
-          {expired || percent == null ? '—' : (Math.round(p * 10) / 10).toLocaleString('pt-BR') + '%'}
+          {!hasVal ? '—' : (Math.round(p * 10) / 10).toLocaleString('pt-BR') + '%'}
         </Text>
       </View>
       <View
@@ -178,11 +182,17 @@ export function BarChart({
   const s = useUsageStyles();
   const [w, setW] = useState(0);
   const [sel, setSel] = useState<number | null>(null);
+  const rowsKey = `${rows.length}|${rows[0]?.key || ''}`;
+  const [prevRowsKey, setPrevRowsKey] = useState(rowsKey);
+  if (rowsKey !== prevRowsKey) {
+    setPrevRowsKey(rowsKey);
+    if (sel !== null) setSel(null);
+  }
   const H = 84;
-  const available = rows.filter((r) => r.value != null);
-  const rawMax = Math.max(0, ...available.map((r) => r.value as number));
+  const available = rows.filter((r) => r.value != null && Number.isFinite(Number(r.value)) && Number(r.value) >= 0);
+  const rawMax = Math.max(0, ...available.map((r) => Number(r.value)));
   const max = rawMax > 0 ? rawMax : 1;
-  const active = sel != null ? rows[sel] : rows[rows.length - 1];
+  const active = sel != null && sel < rows.length ? rows[sel] : rows[rows.length - 1];
   const n = rows.length || 1;
   const slot = w / n;
   const bw = Math.max(3, Math.min(22, slot * 0.62));
@@ -206,7 +216,9 @@ export function BarChart({
               <Line x1={0} x2={w} y1={H} y2={H} stroke={t.sep} strokeWidth={1} />
               <Line x1={0} x2={w} y1={1} y2={1} stroke={t.border} strokeWidth={1} strokeDasharray="3 4" />
               {rows.map((r, i) => {
-                const h = r.value == null ? 0 : Math.max(r.value ? 3 : 0, (r.value / max) * (H - 4));
+                const v = r.value == null ? NaN : Number(r.value);
+                const h = !Number.isFinite(v) || v <= 0 ? 0 : Math.max(3, (v / max) * (H - 4));
+                if (h <= 0) return null;
                 const x = i * slot + (slot - bw) / 2;
                 return (
                   <Rect
@@ -266,20 +278,22 @@ export function Donut({
 }) {
   const t = useTheme();
   const s = useUsageStyles();
-  const total = slices.reduce((a, b) => a + b.value, 0);
+  const valid = slices.filter((x) => Number.isFinite(Number(x.value)) && Number(x.value) > 0);
+  const total = valid.reduce((a, b) => a + Number(b.value), 0);
   const r = size / 2 - 8;
   const c = size / 2;
   let a0 = -Math.PI / 2;
-  const arcs = slices
-    .filter((x) => x.value > 0)
-    .map((sl) => {
-      const frac = sl.value / total;
-      const a1 = a0 + Math.min(frac, 0.9999) * Math.PI * 2;
-      const large = a1 - a0 > Math.PI ? 1 : 0;
-      const d = `M ${c + r * Math.cos(a0)} ${c + r * Math.sin(a0)} A ${r} ${r} 0 ${large} 1 ${c + r * Math.cos(a1)} ${c + r * Math.sin(a1)}`;
-      a0 = a1;
-      return { ...sl, d };
-    });
+  const arcs =
+    total > 0
+      ? valid.map((sl) => {
+          const frac = Number(sl.value) / total;
+          const a1 = a0 + Math.min(frac, 0.9999) * Math.PI * 2;
+          const large = a1 - a0 > Math.PI ? 1 : 0;
+          const d = `M ${c + r * Math.cos(a0)} ${c + r * Math.sin(a0)} A ${r} ${r} 0 ${large} 1 ${c + r * Math.cos(a1)} ${c + r * Math.sin(a1)}`;
+          a0 = a1;
+          return { ...sl, d };
+        })
+      : [];
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
       <Svg width={size} height={size}>
@@ -309,7 +323,10 @@ export function Sparkline({
   width?: number;
   height?: number;
 }) {
-  const nums = values.map((v) => v || 0);
+  const nums = values.map((v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, n) : 0;
+  });
   const max = Math.max(...nums, 0);
   if (nums.length < 2 || max <= 0) return <View style={{ width, height }} />;
   const step = width / (nums.length - 1);

@@ -18,16 +18,22 @@ import type { SFSymbol } from 'sf-symbols-typescript';
 import { darkTheme, useTheme, type ThemeColors } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic, type IoniconsName } from '@/components/glass';
 import { DraggableSheet } from '@/components/DraggableSheet';
+import { useInTab } from '@/components/TabScreenWrap';
 
 export type IconName = IoniconsName;
 
 const ICON_TO_SF: Partial<Record<IoniconsName, SFSymbol>> = {
   add: 'plus',
+  'add-circle-outline': 'plus.circle',
   'alarm-outline': 'alarm',
   'albums-outline': 'square.stack',
   'alert-circle': 'exclamationmark.circle.fill',
   'alert-circle-outline': 'exclamationmark.circle',
+  'archive-outline': 'archivebox',
+  'arrow-undo-outline': 'arrow.uturn.backward',
+  'brush-outline': 'paintbrush',
   'calendar-outline': 'calendar',
+  'camera-outline': 'camera',
   'cash-outline': 'dollarsign.circle',
   chatbubble: 'bubble.left.fill',
   'chatbubble-ellipses-outline': 'bubble.left.and.bubble.right',
@@ -40,9 +46,15 @@ const ICON_TO_SF: Partial<Record<IoniconsName, SFSymbol>> = {
   'chevron-down': 'chevron.down',
   'chevron-forward': 'chevron.right',
   close: 'xmark',
+  'close-circle': 'xmark.circle.fill',
+  'code-slash-outline': 'chevron.left.forwardslash.chevron.right',
+  'copy-outline': 'doc.on.doc',
   'create-outline': 'square.and.pencil',
   'cube-outline': 'shippingbox',
+  'document-text-outline': 'doc.text',
   'ellipse-outline': 'circle',
+  'ellipsis-horizontal': 'ellipsis',
+  'expand-outline': 'arrow.up.left.and.arrow.down.right',
   'eye-outline': 'eye',
   'file-tray-outline': 'tray',
   flash: 'bolt.fill',
@@ -57,22 +69,30 @@ const ICON_TO_SF: Partial<Record<IoniconsName, SFSymbol>> = {
   'lock-closed-outline': 'lock.fill',
   mail: 'envelope.fill',
   'mail-outline': 'envelope',
+  'navigate-outline': 'location',
   'newspaper-outline': 'newspaper',
   notifications: 'bell.fill',
   'notifications-off-outline': 'bell.slash',
   'notifications-outline': 'bell',
+  'open-outline': 'arrow.up.right.square',
   'options-outline': 'slider.horizontal.3',
   pause: 'pause.fill',
   'phone-portrait-outline': 'iphone',
+  'pin-outline': 'pin',
   play: 'play.fill',
   'play-outline': 'play',
+  power: 'power',
   'pulse-outline': 'waveform.path.ecg',
   refresh: 'arrow.clockwise',
   'rocket-outline': 'paperplane',
+  'save-outline': 'square.and.arrow.down',
+  'school-outline': 'graduationcap',
   search: 'magnifyingglass',
   send: 'paperplane.fill',
   'send-outline': 'paperplane',
+  'server-outline': 'server.rack',
   'settings-outline': 'gearshape',
+  'share-outline': 'square.and.arrow.up',
   'shield-checkmark': 'checkmark.shield.fill',
   sparkles: 'sparkles',
   'sparkles-outline': 'sparkles',
@@ -83,6 +103,7 @@ const ICON_TO_SF: Partial<Record<IoniconsName, SFSymbol>> = {
   'swap-horizontal': 'arrow.left.arrow.right',
   'time-outline': 'clock',
   'trash-outline': 'trash',
+  'unlink-outline': 'link.badge.plus',
   'warning-outline': 'exclamationmark.triangle',
 };
 
@@ -478,6 +499,9 @@ export function Sheet({
   visible,
   title,
   onClose,
+  beforeClose,
+  disableBodySwipe,
+  onDismiss,
   children,
   full = false,
   right,
@@ -485,6 +509,9 @@ export function Sheet({
   visible: boolean;
   title?: string;
   onClose: () => void;
+  beforeClose?: () => boolean | Promise<boolean>;
+  disableBodySwipe?: boolean;
+  onDismiss?: () => void;
   children: React.ReactNode;
   full?: boolean;
   right?: React.ReactNode;
@@ -494,6 +521,9 @@ export function Sheet({
       visible={visible}
       title={title}
       onClose={onClose}
+      beforeClose={beforeClose}
+      disableBodySwipe={disableBodySwipe}
+      onDismiss={onDismiss}
       scroll
       full={full}
       fullHeight="90%"
@@ -578,6 +608,7 @@ export function ToastHost({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const n = useRef(0);
   const insets = useSafeAreaInsets();
+  const inTab = useInTab();
   const push = useCallback((text: string, kind: 'ok' | 'err' = 'ok', action?: ToastItem['action']) => {
     const id = ++n.current;
     setItems((x) => [...x.slice(-2), { id, text, kind, action }]);
@@ -589,7 +620,7 @@ export function ToastHost({ children }: { children: React.ReactNode }) {
     <ToastCtx.Provider value={push}>
       <View style={{ flex: 1 }}>
         {children}
-        <View pointerEvents="box-none" style={[k.toastWrap, { top: insets.top + 10 }]}>
+        <View pointerEvents="box-none" style={[k.toastWrap, { top: inTab ? 10 : insets.top + 10 }]}>
           {items.map((it) => (
             <GlassSurface key={it.id} style={[k.toast, it.kind === 'err' && { borderColor: t.danger }]}>
               <NativeIcon

@@ -4,14 +4,19 @@ import { useEffect } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AuthProvider, useAuth } from '@/lib/auth';
-import { DockProvider } from '@/lib/dock';
+import { DockProvider, useDock } from '@/lib/dock';
 import { ThemeProvider, useTheme } from '@/constants/theme';
+import { ScreenErrorBoundary } from '@/components/ErrorBoundary';
 
 function Gate() {
-  const { ready, authed } = useAuth();
+  const { ready: authReady, authed } = useAuth();
+  const { ready: dockReady, dock } = useDock();
   const t = useTheme();
   const segments = useSegments();
   const router = useRouter();
+
+  const ready = authReady && dockReady;
+  const firstTab = dock[0] || 'chat';
 
   useEffect(() => {
     if (!ready) return;
@@ -19,8 +24,10 @@ function Gate() {
     const inLogin = seg0 === 'login';
     const inAuthCallback = seg0 === 'auth';
     if (!authed && !inLogin && !inAuthCallback) router.replace('/login');
-    else if (authed && (inLogin || inAuthCallback)) router.replace('/chat');
-  }, [ready, authed, segments, router]);
+    else if (authed && (inLogin || inAuthCallback)) {
+      router.replace(`/(app)/(tabs)/${firstTab}` as any);
+    }
+  }, [ready, authed, firstTab, segments, router]);
 
   if (!ready) {
     return (
@@ -51,7 +58,9 @@ function ThemedRoot() {
   return (
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
-      <Gate />
+      <ScreenErrorBoundary>
+        <Gate />
+      </ScreenErrorBoundary>
     </>
   );
 }

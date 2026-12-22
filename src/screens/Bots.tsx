@@ -1,7 +1,8 @@
 // Bots: lista por time, busca, favoritos, ficha com avatar animado, edição, memória, histórico, templates e importação.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File as FsFile, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -9,6 +10,7 @@ import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { GlassPill, SectionHeader } from '@/components/ui';
 import { botsApi } from '@/lib/bots/api';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { useAction, useLoad } from '@/lib/ops/util';
 import { Badge, Chip, ErrorLine, MenuRow, Sheet, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
 import BotAvatar from '@/components/ops/BotAvatar';
@@ -45,6 +47,8 @@ function Inner() {
   const ops = useOpsStyles();
   const toast = useToast();
   const router = useRouter();
+  const navigateScreen = useNavigateScreen();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id?: string }>();
   const bots = useLoad(() => botsApi.bots(), [], 30000);
   const providers = useLoad(() => botsApi.providers(), []);
@@ -63,6 +67,15 @@ function Inner() {
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [favIds, setFavIds] = useState<string[] | null>(null);
   const [busy, run] = useAction(toast);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  const openAfterClose = useCallback((fn: () => void) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      fn();
+    }, 300);
+  }, []);
 
   useEffect(() => {
     AsyncStorage.getItem(LAYOUT_KEY).then((v) => { if (v === 'list') setLayout('list'); }).catch(() => {});
@@ -137,13 +150,21 @@ function Inner() {
   useEffect(() => {
     const id = params.id ? String(params.id) : '';
     if (!id || !bots.data) return;
-    if (botList.some((b) => b.id === id)) setDetailId(id); else toast('Bot não encontrado.', 'err');
-    router.setParams({ id: '' } as any);
+    const exists = botList.some((b) => b.id === id);
+    const raf = requestAnimationFrame(() => {
+      router.setParams({ id: '' } as any);
+      if (exists) setDetailId(id);
+      else toast('Bot não encontrado.', 'err');
+    });
+    return () => cancelAnimationFrame(raf);
   }, [params.id, bots.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const chatWith = async (b: any) => {
     const c = await run('chat' + b.id, () => botsApi.newWeb({ bot: b.id, title: `Conversa com ${b.name}` }));
-    if (c) { setDetailId(null); router.push({ pathname: '/chat', params: { chat: String((c as any).id).slice(4) } } as any); }
+    if (c) {
+      setDetailId(null);
+      navigateScreen('chat', { chat: String((c as any).id || '').replace(/^web:/, '') });
+    }
   };
   const exportBot = async (b: any) => {
     const data = await run('exp' + b.id, () => botsApi.exportBot(b.id));
@@ -152,7 +173,7 @@ function Inner() {
       const file = new FsFile(Paths.cache, b.id + '-bot-recipe.json');
       if (file.exists) file.delete();
       file.create();
-      file.write(JSON.stringify(data, null, 2));
+      await file.write(JSON.stringify(data, null, 2));
       if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: 'Receita do bot' });
       toast('Receita do bot exportada');
     } catch (e: any) { toast(e?.message || 'Falha ao exportar', 'err'); }
@@ -308,6 +329,7 @@ function Inner() {
             <SmallBtn label="Limpar busca" onPress={() => { setQ(''); setTeam('all'); }} />
           </View>
         ) : undefined}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 104 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -316,7 +338,7 @@ function Inner() {
       <Pressable
         accessibilityLabel="Adicionar bot"
         onPress={() => { glassHaptic.light(); setAddOpen(true); }}
-        style={({ pressed }) => [s.fabWrap, { opacity: pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] }]}
+        style={({ pressed }) => [s.fabWrap, { bottom: Math.max(24, insets.bottom + 12), opacity: pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] }]}
       >
         <GlassSurface isInteractive tintColor={t.accent} style={[s.fab, { borderColor: t.accent + '66' }]}>
           <NativeIcon sf="plus" fallback="add" size={24} color={t.accent} weight="bold" />
@@ -324,9 +346,9 @@ function Inner() {
       </Pressable>
 
       <Sheet visible={addOpen} title="Novo bot" onClose={() => setAddOpen(false)}>
-        <MenuRow icon="add" label="Novo bot" onPress={() => { setAddOpen(false); setForm({}); }} />
-        <MenuRow icon="sparkles-outline" label="Templates" onPress={() => { setAddOpen(false); setTplOpen(true); }} />
-        <MenuRow icon="cloud-upload-outline" label="Importar" onPress={() => { setAddOpen(false); setImpOpen(true); }} />
+        <MenuRow icon="add" label="Novo bot" onPress={() => { setAddOpen(false); openAfterClose(() => setForm({})); }} />
+        <MenuRow icon="sparkles-outline" label="Templates" onPress={() => { setAddOpen(false); openAfterClose(() => setTplOpen(true)); }} />
+        <MenuRow icon="cloud-upload-outline" label="Importar" onPress={() => { setAddOpen(false); openAfterClose(() => setImpOpen(true)); }} />
       </Sheet>
 
       <Sheet visible={Boolean(menuFor)} title={menuFor?.name} onClose={() => setMenuFor(null)}>
@@ -334,7 +356,7 @@ function Inner() {
           <>
             <MenuRow icon="chatbubble-ellipses-outline" label="Conversar" onPress={() => { const b = menuFor; setMenuFor(null); chatWith(b); }} />
             <MenuRow icon={isFav(menuFor) ? 'star' : 'star-outline'} label={isFav(menuFor) ? 'Remover dos favoritos' : 'Fixar nos favoritos'} onPress={() => { const b = menuFor; setMenuFor(null); toggleFav(b); }} />
-            <MenuRow icon="create-outline" label="Editar" onPress={() => { const b = menuFor; setMenuFor(null); setForm(b); }} />
+            <MenuRow icon="create-outline" label="Editar" onPress={() => { const b = menuFor; setMenuFor(null); openAfterClose(() => setForm(b)); }} />
             <MenuRow icon="download-outline" label="Exportar receita" onPress={() => { const b = menuFor; setMenuFor(null); exportBot(b); }} />
             {!menuFor.isDefault ? <MenuRow danger icon="trash-outline" label="Remover" onPress={() => { const b = menuFor; setMenuFor(null); removeBot(b); }} /> : null}
           </>
@@ -359,9 +381,9 @@ function Inner() {
             </View>
             <SmallBtn block variant="primary" icon="chatbubble-ellipses-outline" label="Conversar" busy={busy === 'chat' + sel.id} onPress={() => chatWith(sel)} />
             <MenuRow icon={isFav(sel) ? 'star' : 'star-outline'} label={isFav(sel) ? 'Remover dos favoritos' : 'Fixar nos favoritos'} onPress={() => toggleFav(sel)} />
-            <MenuRow icon="create-outline" label="Editar" onPress={() => { setDetailId(null); setForm(sel); }} />
-            {sel.memory === 'own' ? <MenuRow icon="hardware-chip-outline" label="Memória" onPress={() => { setDetailId(null); setMemory(sel); }} /> : null}
-            <MenuRow icon="time-outline" label="Histórico de instruções" disabled={!sel.history?.length} onPress={() => { setDetailId(null); setHistory(sel); }} />
+            <MenuRow icon="create-outline" label="Editar" onPress={() => { const b = sel; setDetailId(null); openAfterClose(() => setForm(b)); }} />
+            {sel.memory === 'own' ? <MenuRow icon="hardware-chip-outline" label="Memória" onPress={() => { const b = sel; setDetailId(null); openAfterClose(() => setMemory(b)); }} /> : null}
+            <MenuRow icon="time-outline" label="Histórico de instruções" disabled={!sel.history?.length} onPress={() => { const b = sel; setDetailId(null); openAfterClose(() => setHistory(b)); }} />
             <MenuRow icon="download-outline" label="Exportar receita" onPress={() => exportBot(sel)} />
             {!sel.isDefault ? <MenuRow danger icon="trash-outline" label="Remover" onPress={() => removeBot(sel)} /> : null}
           </>

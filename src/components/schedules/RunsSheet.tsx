@@ -13,11 +13,12 @@ export default function RunsSheet({ sch, onClose }: { sch: any; onClose: () => v
   const ops = useOpsStyles();
   const runs = useLoad(() => schedApi.runs(sch.id), [sch.id], 5000);
   const [open, setOpen] = useState<string | null>(null);
+  const list = Array.isArray(runs.data) ? runs.data : [];
   return (
     <Sheet visible full title={`Execuções de #${sch.id} · ${sch.description || ''}`} onClose={onClose}>
       <ErrorLine error={runs.error} onRetry={() => runs.reload()} />
-      {runs.data && !runs.data.length ? <Text style={ops.muted}>Nenhuma execução registrada ainda.</Text> : null}
-      {(runs.data || []).map((r) => {
+      {runs.data && !list.length ? <Text style={ops.muted}>Nenhuma execução registrada ainda.</Text> : null}
+      {list.map((r) => {
         const isOpen = open === r.id;
         return (
           <Card key={r.id} style={{ padding: 14, gap: 8 }}>

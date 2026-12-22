@@ -1,11 +1,11 @@
 // Board (Kanban de tarefas dos bots): formulário, detalhe com comentários e configuração do Auto-Executor.
 import React, { useState } from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
 import { useTheme, type ThemeColors } from '@/constants/theme';
 import { NativeIcon } from '@/components/glass';
 import { Card, Input, SegmentedControl } from '@/components/ui';
 import { ops } from '@/lib/ops/bridge';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { ago, dateTime } from '@/lib/ops/util';
 import BotAvatar from './BotAvatar';
 import DateTimeField from './DateTimeField';
@@ -220,7 +220,7 @@ export function TicketDetailSheet({
   const t = useTheme();
   const opsStyles = useOpsStyles();
   const toast = useToast();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState('');
 
@@ -295,7 +295,7 @@ export function TicketDetailSheet({
             label="Abrir conversa"
             onPress={() => {
               onClose();
-              router.push({ pathname: '/chat', params: { chat: chatId } } as any);
+              navigateScreen('chat', { chat: chatId });
             }}
           />
         ) : null}
@@ -427,7 +427,7 @@ export function RunnerSheet({
         <View style={kitStyles.row}>
           <Switch value={f.enabled} onValueChange={(v) => setF({ ...f, enabled: v })} trackColor={{ true: t.accent }} />
           <Text style={{ color: t.text, flex: 1, fontSize: 13.5, lineHeight: 19 }}>
-            <Text style={{ fontWeight: '700' }}>Monitoramento automático</Text> · Varre a fila "A fazer" e executa
+            <Text style={{ fontWeight: '700' }}>Monitoramento automático</Text> · Varre a fila “A fazer” e executa
             tarefas automaticamente com um bot.
           </Text>
         </View>

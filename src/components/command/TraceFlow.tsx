@@ -3,7 +3,6 @@
 // escopo de conversa (agregado) x processamento, SSE /bridge/traces/events, detalhe de span em folha inferior.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
@@ -12,6 +11,7 @@ import { Badge, Chip, Empty, ErrorLine, IconBtn, MenuRow, Sheet, Skeleton, Small
 import BotAvatar from '@/components/ops/BotAvatar';
 import { SseState, openTraceEvents, tracesApi } from '@/lib/command/api';
 import type { TraceRoute } from '@/lib/command/route';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import {
   SOURCE_LABEL, STATUS_LABEL, TOOL_GROUP_PREFIX, applySpanEventToDetail, buildConversationAggregate, compactGraphSpans,
   formatClockTime, formatCost, formatDur, formatRelTime, mergeTraceList, patchTraceSummary, traceDuration, traceTitle, upsertTraceSummary,
@@ -46,7 +46,7 @@ type Props = {
 
 export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTraceId = '', focusBotId = '', onRouteChange, onRunningCountChange }: Props) {
   const t = useTheme();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const toast = useToast();
   const { width } = useWindowDimensions();
   const wide = width >= WIDE;
@@ -78,11 +78,20 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
   const [pickerOpen, setPickerOpen] = useState(false);
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
 
-  const selectedIdRef = useRef(selectedId); selectedIdRef.current = selectedId;
-  const chatIdRef = useRef(chatId); chatIdRef.current = chatId;
-  const traceIdsRef = useRef(new Set<string>()); traceIdsRef.current = new Set(traces.map((tr) => tr.id));
-  const detailsByIdRef = useRef(detailsById); detailsByIdRef.current = detailsById;
+  const selectedIdRef = useRef(selectedId);
+  const chatIdRef = useRef(chatId);
+  const traceIdsRef = useRef(new Set<string>());
+  const detailsByIdRef = useRef(detailsById);
+  const detailRef = useRef(detail);
   const focusAppliedRef = useRef('');
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+    chatIdRef.current = chatId;
+    traceIdsRef.current = new Set(traces.map((tr) => tr.id));
+    detailsByIdRef.current = detailsById;
+    detailRef.current = detail;
+  });
 
   useEffect(() => { AsyncStorage.getItem(COMPACT_KEY).then((v) => setCompact(v === '1')).catch(() => {}); }, []);
   useEffect(() => { const sub = AppState.addEventListener('change', (st) => setAppActive(st === 'active')); return () => sub.remove(); }, []);
@@ -95,16 +104,33 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
   useEffect(() => { onRunningCountChange?.(runningCount); }, [runningCount, onRunningCountChange]);
 
   // Deep link externo (params da rota)
-  useEffect(() => {
-    if (initialTraceId && initialTraceId !== selectedIdRef.current) { setSelectedId(initialTraceId); setSelectedSpanId(null); }
-    else if (!initialTraceId && isChatMode && effectiveScope === 'chat') setSelectedSpanId(null);
-  }, [initialTraceId, isChatMode, effectiveScope]);
+  const routeSyncKey = `${initialTraceId}|${isChatMode ? 1 : 0}|${effectiveScope}|${chatId}`;
+  const [prevRouteSyncKey, setPrevRouteSyncKey] = useState(routeSyncKey);
+  if (routeSyncKey !== prevRouteSyncKey) {
+    setPrevRouteSyncKey(routeSyncKey);
+    if (initialTraceId && initialTraceId !== selectedId) {
+      setSelectedId(initialTraceId);
+      setSelectedSpanId(null);
+    } else {
+      setSelectedSpanId(null);
+    }
+    setExpandedGroups(new Set());
+  }
 
-  useEffect(() => { setSelectedSpanId(null); }, [effectiveScope, chatId]);
-  useEffect(() => { setExpandedGroups(new Set()); }, [selectedId, effectiveScope, chatId]);
-  useEffect(() => {
-    if (viewMode !== 'graph') setSelectedSpanId((cur) => (cur && cur.startsWith(TOOL_GROUP_PREFIX) ? null : cur));
-  }, [viewMode]);
+  const groupResetKey = `${selectedId}|${effectiveScope}|${chatId}`;
+  const [prevGroupResetKey, setPrevGroupResetKey] = useState(groupResetKey);
+  if (groupResetKey !== prevGroupResetKey) {
+    setPrevGroupResetKey(groupResetKey);
+    if (expandedGroups.size > 0) setExpandedGroups(new Set());
+  }
+
+  const [prevViewMode, setPrevViewMode] = useState(viewMode);
+  if (viewMode !== prevViewMode) {
+    setPrevViewMode(viewMode);
+    if (viewMode !== 'graph' && selectedSpanId?.startsWith(TOOL_GROUP_PREFIX)) {
+      setSelectedSpanId(null);
+    }
+  }
 
   const toggleCompact = useCallback(() => {
     setCompact((prev) => { const next = !prev; AsyncStorage.setItem(COMPACT_KEY, next ? '1' : '0').catch(() => {}); return next; });
@@ -119,7 +145,7 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
 
   // Título da conversa quando não há traces / chatTitle
   useEffect(() => {
-    if (!chatId) { setChatTitleHint(''); return undefined; }
+    if (!chatId) return undefined;
     let cancelled = false;
     tracesApi.chats().then((list) => {
       if (cancelled) return;
@@ -138,10 +164,14 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
       || traces.find((tr) => tr.bot === focusBotId || tr.bots?.includes(focusBotId));
     if (match) {
       focusAppliedRef.current = focusBotId;
-      setSelectedId(match.id);
-      setSelectedSpanId(null);
-      updateRoute({ chatId: '', scope: 'run', traceId: match.id });
+      const raf = requestAnimationFrame(() => {
+        setSelectedId(match.id);
+        setSelectedSpanId(null);
+        updateRoute({ chatId: '', scope: 'run', traceId: match.id });
+      });
+      return () => cancelAnimationFrame(raf);
     }
+    return undefined;
   }, [isChatMode, focusBotId, traces, updateRoute]);
 
   const fetchList = useCallback(async (quiet = false, targetChatId = chatIdRef.current) => {
@@ -161,9 +191,23 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
   }, []);
 
   useEffect(() => {
-    setTraces([]); setDetail(null); setDetailsById({}); setSelectedSpanId(null);
-    setSelectedId(initialTraceId || ''); setFilter('all'); setQuery('');
-    fetchList(false, chatId);
+    let cancelled = false;
+    const raf = requestAnimationFrame(() => {
+      if (cancelled) return;
+      setTraces([]);
+      setDetail(null);
+      setDetailsById({});
+      setSelectedSpanId(null);
+      setSelectedId(initialTraceId || '');
+      setFilter('all');
+      setQuery('');
+      if (!chatId) setChatTitleHint('');
+      void fetchList(false, chatId);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
   }, [chatId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // SSE com reconexão; estado preservado ao cair.
@@ -228,10 +272,12 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
           for (const [k, v] of Object.entries(prev)) if (v?.status === 'running') next[k] = v;
           return next;
         });
-        setDetail((d: any) => {
-          if (d && d.status !== 'running') { setSelectedId(''); setSelectedSpanId(null); return null; }
-          return d;
-        });
+        const curDetail = detailRef.current;
+        if (curDetail && curDetail.status !== 'running') {
+          setDetail(null);
+          setSelectedId('');
+          setSelectedSpanId(null);
+        }
       }
     }, (st) => {
       setSseState(st);
@@ -256,7 +302,13 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
     }
   }, []);
 
-  useEffect(() => { if (effectiveScope === 'run') fetchDetail(selectedId); }, [selectedId, effectiveScope, fetchDetail]);
+  useEffect(() => {
+    if (effectiveScope !== 'run') return undefined;
+    const raf = requestAnimationFrame(() => {
+      void fetchDetail(selectedId);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [selectedId, effectiveScope, fetchDetail]);
 
   // Escopo conversa: carrega detalhes de até 30 processamentos em lotes de 6.
   const convTraceKey = useMemo(
@@ -271,26 +323,38 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
     });
     if (!targets.length) return undefined;
     let cancelled = false;
-    setConvDetailsLoading(true);
-    (async () => {
-      for (let i = 0; i < targets.length; i += 6) {
-        if (cancelled) return;
-        const batch = targets.slice(i, i + 6);
-        const results = await Promise.allSettled(batch.map((tr) => tracesApi.get(tr.id)));
-        if (cancelled) return;
-        const updates: Record<string, any> = {};
-        results.forEach((r, idx) => { if (r.status === 'fulfilled' && r.value?.id) updates[batch[idx].id] = r.value; });
-        if (Object.keys(updates).length) setDetailsById((prev) => ({ ...prev, ...updates }));
-      }
-      if (!cancelled) setConvDetailsLoading(false);
-    })();
-    return () => { cancelled = true; setConvDetailsLoading(false); };
+    const raf = requestAnimationFrame(() => {
+      if (cancelled) return;
+      setConvDetailsLoading(true);
+      (async () => {
+        for (let i = 0; i < targets.length; i += 6) {
+          if (cancelled) return;
+          const batch = targets.slice(i, i + 6);
+          const results = await Promise.allSettled(batch.map((tr) => tracesApi.get(tr.id)));
+          if (cancelled) return;
+          const updates: Record<string, any> = {};
+          results.forEach((r, idx) => { if (r.status === 'fulfilled' && r.value?.id) updates[batch[idx].id] = r.value; });
+          if (Object.keys(updates).length) setDetailsById((prev) => ({ ...prev, ...updates }));
+        }
+        if (!cancelled) setConvDetailsLoading(false);
+      })();
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      setConvDetailsLoading(false);
+    };
   }, [isChatMode, effectiveScope, convTraceKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Seleciona o primeiro automaticamente (tablet/largo ou modo conversa)
   useEffect(() => {
-    if (effectiveScope !== 'run') return;
-    if ((!mobile || isChatMode) && !selectedId && traces.length > 0) setSelectedId(traces[0].id);
+    if (effectiveScope !== 'run') return undefined;
+    if ((!mobile || isChatMode) && !selectedId && traces.length > 0) {
+      const firstId = traces[0].id;
+      const raf = requestAnimationFrame(() => setSelectedId(firstId));
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
   }, [mobile, isChatMode, effectiveScope, selectedId, traces]);
 
   // Relógio de 1 s só com algo rodando e app ativo
@@ -303,9 +367,9 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
 
   const openWebChat = (cid: string) => {
     if (!cid || !String(cid).startsWith('web:')) return;
-    router.push({ pathname: '/chat', params: { chat: String(cid).slice(4) } } as any);
+    navigateScreen('chat', { chat: String(cid).slice(4) });
   };
-  const goChat = () => (isChatMode ? openWebChat(chatId) : router.push('/chat' as any));
+  const goChat = () => (isChatMode ? openWebChat(chatId) : navigateScreen('chat'));
 
   const selectTrace = (id: string) => {
     haptic.selection();
@@ -392,7 +456,13 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
       const origin = aggregate.spanOriginMap.get(selectedSpanId);
       if (!origin) return null;
       const runSpans: any[] = Array.isArray(origin.detail?.spans) ? origin.detail.spans : [origin.span];
-      const runTemporal = [...runSpans].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0)).map((x) => ({ ...x, id: `${origin.trace.id}::${x.id}` }));
+      const prefix = `${origin.trace.id}::`;
+      const runTemporal = [...runSpans]
+        .sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+        .map((x) => {
+          const rawId = String(x.id || '');
+          return { ...x, id: rawId.startsWith(prefix) ? rawId : prefix + rawId };
+        });
       return { span: { ...origin.span, id: selectedSpanId }, detail: origin.detail || origin.trace, temporalSpans: runTemporal, traceId: origin.trace.id };
     }
     const found = activeSpans.find((x) => x.id === selectedSpanId);

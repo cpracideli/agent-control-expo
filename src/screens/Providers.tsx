@@ -83,7 +83,7 @@ function Inner() {
                 <SectionHeader title="Configuração padrão" first />
                 <GlobalsCard data={data} onChanged={() => p.reload()} />
                 <SectionHeader title="Provedores instalados" />
-                {data.providers.map((x: any) => (
+                {(Array.isArray(data?.providers) ? data.providers : []).map((x: any) => (
                   <ProviderCard
                     key={x.id}
                     x={x}

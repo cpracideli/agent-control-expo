@@ -5,7 +5,7 @@ export const coolifyApi = {
   envs: () => get<any[]>('/coolify/envs'),
   addEnv: (key: string, value: string) => post<any>('/coolify/envs', { key, value }),
   setEnv: (key: string, value: string) => patch<any>('/coolify/envs', { key, value }),
-  deleteEnv: (uuid: string) => del('/coolify/envs/' + uuid),
+  deleteEnv: (uuid: string) => del('/coolify/envs/' + encodeURIComponent(uuid)),
   restart: () => post<any>('/coolify/restart'),
   deploy: () => post<any>('/coolify/deploy'),
 };

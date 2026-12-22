@@ -18,11 +18,31 @@ const LEGACY_SESSION_KEY = 'acp_session';
 let baseUrl = '';
 let session = '';
 let onUnauthorized: () => void = () => {};
+let unauthorizedInFlight = false;
 
-export const setUnauthorizedHandler = (fn: () => void) => { onUnauthorized = fn; };
+export const setUnauthorizedHandler = (fn: () => void) => {
+  onUnauthorized = fn;
+};
+
+export function notifyUnauthorized() {
+  if (unauthorizedInFlight) return;
+  unauthorizedInFlight = true;
+  try {
+    onUnauthorized();
+  } finally {
+    unauthorizedInFlight = false;
+  }
+}
+
 export const getBaseUrl = () => baseUrl;
 export const getSession = () => session;
 export const getToken = () => session;
+
+function normalizeBaseUrl(url: string): string {
+  let out = url.trim().replace(/\/+$/, '');
+  if (out && !/^https?:\/\//.test(out)) out = 'https://' + out;
+  return out;
+}
 
 export async function loadConfig() {
   baseUrl = (await storage.get('acp_base_url')) || '';
@@ -39,10 +59,15 @@ export async function loadConfig() {
   return { baseUrl, session };
 }
 
-export async function setBaseUrl(url: string) {
-  baseUrl = url.trim().replace(/\/+$/, '');
-  if (baseUrl && !/^https?:\/\//.test(baseUrl)) baseUrl = 'https://' + baseUrl;
-  await storage.set('acp_base_url', baseUrl);
+export function setBaseUrlMemory(url: string): string {
+  baseUrl = normalizeBaseUrl(url);
+  return baseUrl;
+}
+
+export async function setBaseUrl(url: string, persist = true): Promise<string> {
+  baseUrl = normalizeBaseUrl(url);
+  if (persist) await storage.set('acp_base_url', baseUrl);
+  return baseUrl;
 }
 
 export async function setSession(value: string) {
@@ -74,7 +99,12 @@ export function wsUrl(path: string, token: string = session): string {
   return appendTokenQuery(full, token);
 }
 
-export async function api<T = any>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
+export async function api<T = any>(
+  method: string,
+  path: string,
+  body?: unknown,
+  extra?: Record<string, string>,
+): Promise<T> {
   const headers: Record<string, string> = { ...authHeaders(), ...(extra || {}) };
   if (body !== undefined && body !== null) headers['Content-Type'] = 'application/json';
   const r = await fetch(baseUrl + '/api' + path, {
@@ -85,8 +115,12 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
   });
   const text = await r.text();
   let data: any = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (r.status === 401 && path !== '/login' && path !== '/auth/exchange') onUnauthorized();
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  if (r.status === 401 && path !== '/login' && path !== '/auth/exchange') notifyUnauthorized();
   if (!r.ok) throw new ApiError((data && data.error) || `Erro ${r.status}`, r.status, data);
   return data as T;
 }

@@ -1,8 +1,8 @@
 // Grafo navegável das memórias locais (pessoas, projetos, fatos, referências) com react-native-svg.
 // O original (MemoryGraph.jsx) já era SVG puro com layout de força em JS — portado 1:1 (lib/memory/graph.ts),
 // sem WebView. Arrastar = mover, pinça = zoom, toque no nó = detalhes (+ abrir a memória).
-import React, { useMemo, useRef, useState } from 'react';
-import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PanResponder, Pressable, StyleSheet, Text, View, type GestureResponderHandlers } from 'react-native';
 import Svg, { Circle, G, Line, Text as SvgText } from 'react-native-svg';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
@@ -15,7 +15,7 @@ const EMPTY: any[] = [];
 const clampK = (k: number) => Math.max(0.5, Math.min(4, k));
 
 export default function MemoryGraph({ data, onOpen, onGesture }: {
-  data: { data: any; error: string; reload: () => any };
+  data: { data: any; loading?: boolean; error: string; reload: () => any };
   onOpen: (file: string) => void;
   onGesture?: (active: boolean) => void; // trava a rolagem do ScrollView pai durante arrastar/pinça
 }) {
@@ -30,35 +30,51 @@ export default function MemoryGraph({ data, onOpen, onGesture }: {
   const h = Math.round(Math.min(Math.max(w * 1.15, 320), 620));
   const u0 = w ? Math.min(w / GW, h / GH) * 1.0 : 0;
 
-  const viewRef = useRef(view); viewRef.current = view;
+  const viewRef = useRef(view);
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
   const g = useRef<{ x: number; y: number; k: number; d0: number } | null>(null);
-  const dist = (touches: any[]) => Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
-  const pan = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponderCapture: (e, gs) => e.nativeEvent.touches.length >= 2 || Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5,
-    onMoveShouldSetPanResponder: (e, gs) => e.nativeEvent.touches.length >= 2 || Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5,
-    onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: (e) => {
-      const v = viewRef.current;
-      const touches = e.nativeEvent.touches;
-      g.current = { x: v.x, y: v.y, k: v.k, d0: touches.length >= 2 ? dist(touches as any) : 0 };
-      onGesture?.(true);
-    },
-    onPanResponderMove: (e, gs) => {
-      const st = g.current;
-      if (!st) return;
-      const touches = e.nativeEvent.touches;
-      if (touches.length >= 2) {
-        if (!st.d0) { st.d0 = dist(touches as any); st.k = viewRef.current.k; st.x = viewRef.current.x; st.y = viewRef.current.y; return; }
-        const k = clampK(st.k * (dist(touches as any) / st.d0));
-        setView({ k, x: st.x * (k / st.k), y: st.y * (k / st.k) });
-      } else if (!st.d0) {
-        setView((v) => ({ ...v, x: st.x + gs.dx, y: st.y + gs.dy }));
-      }
-    },
-    onPanResponderRelease: () => { g.current = null; onGesture?.(false); },
-    onPanResponderTerminate: () => { g.current = null; onGesture?.(false); },
-  }), [onGesture]);
+  const [panHandlers, setPanHandlers] = useState<GestureResponderHandlers>({});
+
+  useEffect(() => {
+    const dist = (touches: any[]) => Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
+    const responder = PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponderCapture: (e, gs) => e.nativeEvent.touches.length >= 2 || Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5,
+      onMoveShouldSetPanResponder: (e, gs) => e.nativeEvent.touches.length >= 2 || Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (e) => {
+        const v = viewRef.current;
+        const touches = e.nativeEvent.touches;
+        g.current = { x: v.x, y: v.y, k: v.k, d0: touches.length >= 2 ? dist(touches as any) : 0 };
+        onGesture?.(true);
+      },
+      onPanResponderMove: (e, gs) => {
+        const st = g.current;
+        if (!st) return;
+        const touches = e.nativeEvent.touches;
+        if (touches.length >= 2) {
+          if (!st.d0) {
+            st.d0 = dist(touches as any);
+            st.k = viewRef.current.k;
+            st.x = viewRef.current.x;
+            st.y = viewRef.current.y;
+            return;
+          }
+          if (st.d0 < 1) return;
+          const k = clampK(st.k * (dist(touches as any) / st.d0));
+          setView({ k, x: st.x * (k / st.k), y: st.y * (k / st.k) });
+        } else if (!st.d0) {
+          setView((v) => ({ ...v, x: st.x + gs.dx, y: st.y + gs.dy }));
+        }
+      },
+      onPanResponderRelease: () => { g.current = null; onGesture?.(false); },
+      onPanResponderTerminate: () => { g.current = null; onGesture?.(false); },
+    });
+    const raf = requestAnimationFrame(() => setPanHandlers(responder.panHandlers));
+    return () => cancelAnimationFrame(raf);
+  }, [onGesture]);
 
   const zoom = (m: number) => setView((v) => { const k = clampK(v.k * m); return { k, x: v.x * (k / v.k), y: v.y * (k / v.k) }; });
   const sx = (x: number) => w / 2 + (x - GW / 2) * u0 * view.k + view.x;
@@ -106,7 +122,7 @@ export default function MemoryGraph({ data, onOpen, onGesture }: {
       <View style={{ position: 'relative' }}>
         <View
           onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))}
-          {...pan.panHandlers}
+          {...panHandlers}
           style={[
             s.canvas,
             {
@@ -178,8 +194,10 @@ export default function MemoryGraph({ data, onOpen, onGesture }: {
               })}
             </Svg>
           ) : null}
-          {!items.length && !data.error ? (
+          {!data.data && data.loading && !data.error ? (
             <Text style={[ops.muted, { position: 'absolute', top: 16, left: 16 }]}>Carregando memórias…</Text>
+          ) : !items.length && !data.error ? (
+            <Text style={[ops.muted, { position: 'absolute', top: 16, left: 16 }]}>Nenhuma memória para exibir no grafo.</Text>
           ) : null}
         </View>
 

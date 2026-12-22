@@ -3,12 +3,14 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/constants/theme';
 import { GroupedList, SectionHeader } from '@/components/ui';
+import { useAuth } from '@/lib/auth';
 import { ops } from '@/lib/ops/bridge';
 import { agoLong as ago, useLoad } from '@/lib/ops/util';
 import {
   Badge,
   ErrorLine,
   Page,
+  ToastHost,
   resolveKindColor,
   useOpsStyles,
   type Kind,
@@ -47,9 +49,18 @@ function Light({
 }
 
 export default function StatusScreen() {
+  return (
+    <ToastHost>
+      <StatusInner />
+    </ToastHost>
+  );
+}
+
+function StatusInner() {
+  const { coolify } = useAuth();
   const rel = useReliability();
   const ov = useLoad(() => ops.overview(), [], 15000);
-  const app = useLoad(() => ops.coolifyStatus(), [], 30000);
+  const app = useLoad(coolify ? () => ops.coolifyStatus() : null, [coolify], 30000);
   const prov = useLoad(() => ops.providers(), [], 60000);
   const use = useLoad(() => ops.usage(), [], 60000);
   const sch = useLoad(() => ops.schedules(), [], 60000);
@@ -58,6 +69,7 @@ export default function StatusScreen() {
   const rows = useMemo(() => {
     const r: any[] = [];
     const o = ov.data;
+    const running = Array.isArray(o?.running) ? o.running : [];
     r.push(
       ov.error
         ? { s: 'err', t: 'Ponte (claude-zap)', d: ov.error }
@@ -65,7 +77,7 @@ export default function StatusScreen() {
           ? {
               s: 'ok',
               t: 'Ponte (claude-zap)',
-              d: `v${String(o.version).slice(0, 7)} · ${o.running.length} em execução · ${o.storage?.pendingJobs ?? 0} jobs na fila`,
+              d: `v${String(o.version || '').slice(0, 7)} · ${running.length} em execução · ${o.storage?.pendingJobs ?? 0} jobs na fila`,
             }
           : { s: 'n', t: 'Ponte (claude-zap)', d: 'verificando…' },
     );
@@ -76,7 +88,7 @@ export default function StatusScreen() {
         ? {
             s: aiStatus === 'ok' ? 'ok' : aiOptional ? 'n' : 'warn',
             t: 'Memória (ai-memory)',
-            d: aiOptional ? 'opcional · ' + aiStatus : `${aiStatus} · ${o.aiMemory?.restarts || 0} reinícios`,
+            d: aiOptional ? 'opcional · ' + aiStatus : `${aiStatus || '—'} · ${o.aiMemory?.restarts || 0} reinícios`,
           }
         : { s: 'n', t: 'Memória (ai-memory)', d: '…' },
     );
@@ -87,35 +99,38 @@ export default function StatusScreen() {
         d: `${o.disk.usedPct}% usado · ${o.disk.freeGb} GB livres`,
       });
     }
-    const st = String(app.data?.status || '');
-    const coolifyMissing = app.error && /não configurad/i.test(app.error);
-    r.push(
-      coolifyMissing
-        ? { s: 'n', t: 'Coolify', d: 'opcional · não configurado' }
-        : app.error
-          ? { s: 'err', t: 'Coolify / painel', d: app.error }
-          : st
-            ? {
-                s: st.startsWith('running') ? (/unhealthy/.test(st) ? 'warn' : 'ok') : 'err',
-                t: 'Coolify / painel',
-                d: st,
-              }
-            : { s: 'n', t: 'Coolify / painel', d: '…' },
-    );
-    for (const p of prov.data?.providers || []) {
+    if (!coolify) {
+      r.push({ s: 'n', t: 'Coolify', d: 'opcional · não configurado' });
+    } else {
+      const st = String(app.data?.status || '');
+      const coolifyMissing = app.error && /não configurad/i.test(app.error);
+      r.push(
+        coolifyMissing
+          ? { s: 'n', t: 'Coolify', d: 'opcional · não configurado' }
+          : app.error
+            ? { s: 'err', t: 'Coolify / painel', d: app.error }
+            : st
+              ? {
+                  s: st.startsWith('running') ? (/unhealthy/.test(st) ? 'warn' : 'ok') : 'err',
+                  t: 'Coolify / painel',
+                  d: st,
+                }
+              : { s: 'n', t: 'Coolify / painel', d: '…' },
+      );
+    }
+    const provList = Array.isArray(prov.data?.providers) ? prov.data.providers : [];
+    for (const p of provList) {
       const bad = !p.installed;
       r.push({
         s: bad ? 'warn' : 'ok',
         t: 'Provedor · ' + p.name,
         d: bad
           ? 'não configurado'
-          : `v${String(p.version || '').split(' ')[0]}${p.id === prov.data.defaultProvider ? ' · padrão' : ''}`,
+          : `v${String(p.version || '').split(' ')[0]}${p.id === prov.data?.defaultProvider ? ' · padrão' : ''}`,
         provId: p.id,
       });
     }
-    const agyInstalled = Boolean(
-      prov.data?.providers?.find((p: any) => p.id === 'antigravity')?.installed,
-    );
+    const agyInstalled = Boolean(provList.find((p: any) => p.id === 'antigravity')?.installed);
     const u = use.data;
     if (u) {
       if (agyInstalled || (u.antigravity && !u.antigravity.error)) {
@@ -197,14 +212,17 @@ export default function StatusScreen() {
       }
       const sp = u.spending;
       if (sp) {
+        const spendUsd = Number(sp?.monthSpendUsd || 0);
+        const forecastUsd = Number(sp?.monthForecastUsd || 0);
+        const limitUsd = Number(sp?.monthlyLimitUsd || 0);
         r.push({
           s: sp.limitReached
             ? 'err'
-            : sp.monthlyLimitUsd && sp.monthForecastUsd > sp.monthlyLimitUsd
+            : limitUsd && forecastUsd > limitUsd
               ? 'warn'
               : 'ok',
           t: 'Orçamento do mês',
-          d: `$${sp.monthSpendUsd.toFixed(2)} gasto · previsão $${sp.monthForecastUsd.toFixed(2)}${sp.monthlyLimitUsd ? ' · teto $' + sp.monthlyLimitUsd : ''}`,
+          d: `$${spendUsd.toFixed(2)} gasto · previsão $${forecastUsd.toFixed(2)}${limitUsd ? ' · teto $' + limitUsd : ''}`,
         });
       }
     }
@@ -225,7 +243,7 @@ export default function StatusScreen() {
       });
     }
     return r;
-  }, [ov.data, ov.error, app.data, app.error, prov.data, use.data, sch.data]);
+  }, [coolify, ov.data, ov.error, app.data, app.error, prov.data, use.data, sch.data]);
 
   const worst = rows.some((x) => x.s === 'err') ? 'err' : rows.some((x) => x.s === 'warn') ? 'warn' : 'ok';
 
@@ -236,7 +254,7 @@ export default function StatusScreen() {
         setPulling(true);
         await Promise.all([
           ov.reload(),
-          app.reload(),
+          coolify ? app.reload() : Promise.resolve(),
           prov.reload(),
           use.reload(),
           sch.reload(),

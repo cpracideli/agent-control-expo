@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic } from '@/components/glass';
@@ -70,12 +70,18 @@ export default function ScheduleForm({ initial, chats, bots, onClose, onSaved }:
 
   const submit = async () => {
     if (f.kind === 'none' && !f.webhook && !f.watchOn) return toast('Escolha pelo menos um gatilho: horário, webhook ou observação.', 'err');
-    if (f.kind === 'at' && !f.at) return toast('Informe a data e hora.', 'err');
+    let atIso = '';
+    if (f.kind === 'at') {
+      if (!f.at) return toast('Informe a data e hora.', 'err');
+      const d = new Date(f.at);
+      if (Number.isNaN(d.getTime())) return toast('Data e hora inválidas.', 'err');
+      atIso = d.toISOString();
+    }
     const body = {
       description: f.description, prompt: f.prompt, bot: f.bot || '', webhook: f.webhook, quiet: f.quiet,
       readOnly: f.readOnly, respectQuietHours: f.respectQuietHours, urgent: f.urgent, triage: f.triage, nudge: f.nudge,
       watch: f.watchOn ? { command: f.watchCommand, every: Number(f.watchEvery) } : null,
-      ...(f.kind === 'cron' ? { cron: f.cron } : f.kind === 'at' ? { at: new Date(f.at).toISOString() } : editing ? { cron: '', at: '' } : {}),
+      ...(f.kind === 'cron' ? { cron: f.cron } : f.kind === 'at' ? { at: atIso } : editing ? { cron: '', at: '' } : {}),
     };
     const r = editing ? await run('save', () => schedApi.patch(f.id, body), 'Agendamento salvo') : await run('save', () => schedApi.add({ chatId: f.chatId, ...body }), 'Agendamento criado');
     if (r) { onSaved(); onClose(); }
@@ -88,7 +94,7 @@ export default function ScheduleForm({ initial, chats, bots, onClose, onSaved }:
         disabled={editing}
         onPress={() => {
           haptic.selection();
-          setChatOpen(true);
+          setChatOpen((o) => !o);
         }}
         style={[
           s.pick,
@@ -99,36 +105,40 @@ export default function ScheduleForm({ initial, chats, bots, onClose, onSaved }:
         <Text style={{ color: t.text, flex: 1, fontSize: 15 }} numberOfLines={1}>
           {chat ? (chat.kind === 'web' ? 'Web · ' : 'WhatsApp · ') + chat.title : f.chatId || '—'}
         </Text>
-        {!editing ? <NativeIcon sf="chevron.up.chevron.down" fallback="chevron-down" size={14} color={t.muted} /> : null}
+        {!editing ? <NativeIcon sf={chatOpen ? 'chevron.up' : 'chevron.down'} fallback={chatOpen ? 'chevron-up' : 'chevron-down'} size={14} color={t.muted} /> : null}
       </Pressable>
       <Text style={ops.muted}>A resposta final vai para esta conversa</Text>
-      <Sheet visible={chatOpen} title="Entregar em" onClose={() => setChatOpen(false)}>
-        {chats.map((c) => {
-          const selected = c.id === f.chatId;
-          return (
-            <Pressable
-              key={c.id}
-              onPress={() => {
-                haptic.selection();
-                set('chatId')(c.id);
-                setChatOpen(false);
-              }}
-              style={[
-                s.pick,
-                {
-                  backgroundColor: t.card,
-                  borderColor: selected ? t.accent : t.border,
-                },
-              ]}
-            >
-              <Text style={{ color: t.text, flex: 1, fontSize: 15 }} numberOfLines={1}>
-                {c.kind === 'web' ? 'Web · ' : 'WhatsApp · '}{c.title}
-              </Text>
-              {selected ? <NativeIcon sf="checkmark" fallback="checkmark" size={16} color={t.accent} weight="bold" /> : null}
-            </Pressable>
-          );
-        })}
-      </Sheet>
+      {chatOpen && !editing ? (
+        <View style={[s.chatList, { backgroundColor: t.card, borderColor: t.border }]}>
+          <ScrollView nestedScrollEnabled style={{ maxHeight: 220 }} contentContainerStyle={{ gap: 6, padding: 8 }}>
+            {chats.map((c) => {
+              const selected = c.id === f.chatId;
+              return (
+                <Pressable
+                  key={c.id}
+                  onPress={() => {
+                    haptic.selection();
+                    set('chatId')(c.id);
+                    setChatOpen(false);
+                  }}
+                  style={[
+                    s.pick,
+                    {
+                      backgroundColor: t.sunken,
+                      borderColor: selected ? t.accent : 'transparent',
+                    },
+                  ]}
+                >
+                  <Text style={{ color: t.text, flex: 1, fontSize: 14.5 }} numberOfLines={1}>
+                    {c.kind === 'web' ? 'Web · ' : 'WhatsApp · '}{c.title}
+                  </Text>
+                  {selected ? <NativeIcon sf="checkmark" fallback="checkmark" size={15} color={t.accent} weight="bold" /> : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
 
       <Label>Bot · quem executa a rotina</Label>
       <BotPicker bots={bots} value={f.bot} onChange={set('bot')} label="Bot" emptyBot={chatBotObj} emptyLabel={`o da conversa (${botName(chatBot || 'default')})`} />
@@ -199,5 +209,10 @@ const s = StyleSheet.create({
     padding: 13,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  chatList: {
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
   },
 });

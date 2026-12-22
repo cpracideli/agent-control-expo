@@ -1,7 +1,9 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useCallback, useMemo } from 'react';
 import { Linking, Platform, StyleSheet } from 'react-native';
+import { Image } from 'expo-image';
 import Markdown from 'react-native-markdown-display';
 import { useTheme, type ThemeColors } from '@/constants/theme';
+import { authHeaders, getBaseUrl } from '@/lib/api';
 
 const mono = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' });
 
@@ -66,18 +68,62 @@ function createMdStyles(t: ThemeColors & { isDark: boolean }) {
   });
 }
 
+function resolveImageSource(rawSrc: string): { uri: string; headers?: Record<string, string> } | null {
+  const src = rawSrc.trim();
+  if (!src) return null;
+  const base = getBaseUrl();
+  if (/^(https?:|data:|blob:|file:)/i.test(src)) {
+    return base && src.startsWith(base) ? { uri: src, headers: authHeaders() } : { uri: src };
+  }
+  if (!base) return null;
+  const uri = src.startsWith('/') ? `${base}${src}` : `${base}/${src}`;
+  return { uri, headers: authHeaders() };
+}
+
 export const Md = memo(function Md({ text }: { text: string }) {
   const t = useTheme();
   const styles = useMemo(() => createMdStyles(t), [t]);
+  const content = String(text ?? '');
+
+  const onLinkPress = useCallback((url: string) => {
+    if (url) Linking.openURL(url).catch(() => {});
+    return false;
+  }, []);
+
+  const rules = useMemo(
+    () => ({
+      image: (node: any) => {
+        const rawSrc = typeof node?.attributes?.src === 'string' ? node.attributes.src : '';
+        const source = resolveImageSource(rawSrc);
+        if (!source) return null;
+        const alt = typeof node?.attributes?.alt === 'string' ? node.attributes.alt : undefined;
+        return (
+          <Image
+            key={node.key}
+            source={source}
+            accessibilityLabel={alt}
+            contentFit="contain"
+            style={[imgStyles.img, { backgroundColor: t.sunken, borderColor: t.border }]}
+          />
+        );
+      },
+    }),
+    [t.border, t.sunken],
+  );
+
   return (
-    <Markdown
-      style={styles as any}
-      onLinkPress={(url) => {
-        Linking.openURL(url).catch(() => {});
-        return false;
-      }}
-    >
-      {text || ''}
+    <Markdown style={styles as any} rules={rules as any} onLinkPress={onLinkPress}>
+      {content}
     </Markdown>
   );
+});
+
+const imgStyles = StyleSheet.create({
+  img: {
+    width: '100%',
+    height: 220,
+    borderRadius: 12,
+    marginVertical: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
 });

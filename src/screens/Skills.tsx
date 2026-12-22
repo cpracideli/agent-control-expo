@@ -1,6 +1,6 @@
 // Skills: habilidades reutilizáveis dos bots — listar, buscar, ver instruções, criar/editar/apagar, importar do GitHub e usar no chat.
 // Deep link: /skills?id=SLUG (equivale a #/skills/SLUG).
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -8,6 +8,7 @@ import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic } from '@/components/glass';
 import { Card, GlassPill, GroupedList, GroupedRow, SectionHeader } from '@/components/ui';
 import { Badge, ErrorLine, Sheet, SmallBtn, ToastHost, confirmAsk, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { ago, useAction, useLoad } from '@/lib/ops/util';
 import { skillsApi } from '@/lib/skills/api';
 import { SearchBox } from '@/components/memory/parts';
@@ -22,6 +23,7 @@ function Inner() {
   const ops = useOpsStyles();
   const toast = useToast();
   const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const params = useLocalSearchParams<{ id?: string }>();
   const skills = useLoad(() => skillsApi.list(), [], 30000);
   const bots = useLoad(() => skillsApi.bots(), []);
@@ -31,6 +33,15 @@ function Inner() {
   const [detail, setDetail] = useState<string | null>(null);
   const [pendingLink, setPendingLink] = useState<string | null>(null);
   const [busy, run] = useAction(toast);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  const openAfterClose = useCallback((fn: () => void) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      fn();
+    }, 300);
+  }, []);
 
   const s = useMemo(
     () =>
@@ -87,21 +98,29 @@ function Inner() {
   useEffect(() => {
     const id = Array.isArray(params.id) ? params.id[0] : params.id;
     if (!id) return;
-    setPendingLink(String(id));
-    router.setParams({ id: '' } as any);
+    const raf = requestAnimationFrame(() => {
+      router.setParams({ id: '' } as any);
+      setPendingLink(String(id));
+    });
+    return () => cancelAnimationFrame(raf);
   }, [params.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!pendingLink || !skills.data) return;
-    if (all.some((x) => x.slug === pendingLink)) setDetail(pendingLink);
-    else toast('Skill não encontrada.', 'err');
-    setPendingLink(null);
+    const found = all.some((x) => x.slug === pendingLink);
+    const slug = pendingLink;
+    const raf = requestAnimationFrame(() => {
+      if (found) setDetail(slug);
+      else toast('Skill não encontrada.', 'err');
+      setPendingLink(null);
+    });
+    return () => cancelAnimationFrame(raf);
   }, [pendingLink, skills.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const runInChat = async (sk: any) => {
     const c: any = await run('run' + sk.slug, () => skillsApi.newWeb({ bot: sk.bot || undefined, title: sk.name }));
     if (c?.id) {
       setDetail(null);
-      router.push({ pathname: '/chat', params: { chat: String(c.id).replace(/^web:/, ''), prefill: '/' + sk.slug + ' ' } } as any);
+      navigateScreen('chat', { chat: String(c.id).replace(/^web:/, ''), prefill: '/' + sk.slug + ' ' });
     }
   };
   const removeSkill = async (sk: any) => {
@@ -177,6 +196,7 @@ function Inner() {
         renderItem={renderItem}
         ListHeaderComponent={header}
         ListEmptyComponent={skills.data ? <Text style={[ops.muted, { textAlign: 'center', marginTop: 24 }]}>Nenhuma skill cadastrada ainda.</Text> : undefined}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 60 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -190,7 +210,7 @@ function Inner() {
         }
       />
 
-      <Sheet visible={Boolean(sel) && !form} full title={sel ? '/' + sel.slug : ''} onClose={() => setDetail(null)}>
+      <Sheet visible={Boolean(sel)} full title={sel ? '/' + sel.slug : ''} onClose={() => setDetail(null)}>
         {sel ? (
           <>
             <View style={{ alignItems: 'center', gap: 6, paddingBottom: 4 }}>
@@ -225,7 +245,11 @@ function Inner() {
               <GroupedRow
                 title="Editar"
                 icon={{ sf: 'square.and.pencil', fallback: 'create-outline', color: t.warn }}
-                onPress={() => setForm(sel)}
+                onPress={() => {
+                  const target = sel;
+                  setDetail(null);
+                  openAfterClose(() => setForm(target));
+                }}
               />
               <GroupedRow
                 title="Remover"
@@ -242,7 +266,7 @@ function Inner() {
         ) : null}
       </Sheet>
 
-      {form ? <SkillForm initial={form} bots={bots.data || []} onClose={() => setForm(null)} onSaved={() => skills.reload()} /> : null}
+      {form ? <SkillForm initial={form} bots={Array.isArray(bots.data) ? bots.data : []} onClose={() => setForm(null)} onSaved={() => skills.reload()} /> : null}
       {ghOpen ? <GithubImportSheet onClose={() => setGhOpen(false)} onImported={() => skills.reload()} /> : null}
     </View>
   );

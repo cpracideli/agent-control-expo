@@ -12,10 +12,16 @@ export default function EnvRow({ e, onSaved }: { e: any; onSaved: () => void }) 
   const t = useTheme();
   const toast = useToast();
   const [busy, run] = useAction(toast);
-  const [val, setVal] = useState<string>(e.value || '');
+  const extVal = e.value || '';
+  const [val, setVal] = useState<string>(extVal);
+  const [prevExtVal, setPrevExtVal] = useState<string>(extVal);
+  if (extVal !== prevExtVal) {
+    setPrevExtVal(extVal);
+    setVal(extVal);
+  }
   const isSecret = SECRET_RE.test(e.key);
   const [show, setShow] = useState(!isSecret);
-  const dirty = val !== (e.value || '');
+  const dirty = val !== extVal;
 
   const save = () => {
     run('s', () => coolifyApi.setEnv(e.key, val), `${e.key} salvo`).then((r) => {

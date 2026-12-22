@@ -17,6 +17,7 @@ import {
   useOpsStyles,
   useToast,
 } from '@/components/ops/kit';
+import { useAuth } from '@/lib/auth';
 import { useAction, useLoad } from '@/lib/ops/util';
 import { AUTH_KIND, CRED_KEYS, isSecret, provApi } from '@/lib/providers/api';
 import ProvIcon from './ProvIcon';
@@ -25,7 +26,8 @@ import { Card, Field, Input, Select } from './form';
 export function GlobalsCard({ data, onChanged }: { data: any; onChanged: () => void }) {
   const toast = useToast();
   const [busy, run] = useAction(toast);
-  const claude = data.providers.find((x: any) => x.id === 'claude');
+  const provList = Array.isArray(data?.providers) ? data.providers : [];
+  const claude = provList.find((x: any) => x.id === 'claude');
   const save = (b: any) =>
     run('settings', () => provApi.settings(b), 'Padrão atualizado').then((res) => {
       if (res !== undefined) haptic.success();
@@ -39,7 +41,7 @@ export function GlobalsCard({ data, onChanged }: { data: any; onChanged: () => v
           value={data.defaultProvider}
           disabled={busy === 'settings'}
           onChange={(v) => save({ defaultProvider: v })}
-          options={data.providers.map((x: any) => ({
+          options={provList.map((x: any) => ({
             value: x.id,
             label: x.name + (x.installed ? '' : ' (não instalado)'),
             disabled: !x.installed,
@@ -59,7 +61,7 @@ export function GlobalsCard({ data, onChanged }: { data: any; onChanged: () => v
               onChange={(v) => save({ claudeModel: v })}
               options={[
                 { value: '', label: claude.envModel || 'padrão da conta' },
-                ...claude.models.map((m: any) => ({ value: m.id, label: m.label })),
+                ...(Array.isArray(claude.models) ? claude.models : []).map((m: any) => ({ value: m.id, label: m.label })),
               ]}
             />
           </Field>
@@ -71,7 +73,7 @@ export function GlobalsCard({ data, onChanged }: { data: any; onChanged: () => v
               onChange={(v) => save({ claudeEffort: v })}
               options={[
                 { value: '', label: claude.envEffort || 'padrão' },
-                ...claude.efforts.map((x: string) => ({ value: x, label: x })),
+                ...(Array.isArray(claude.efforts) ? claude.efforts : []).map((x: string) => ({ value: x, label: x })),
               ]}
             />
           </Field>
@@ -153,7 +155,7 @@ export function ProviderCard({
       ) : null}
       {x.id === 'antigravity' && !x.installed ? (
         <Text style={{ color: t.muted, fontSize: 12.5 }}>
-          Peça ao agente no chat: "instale o Antigravity CLI (agy)".
+          Peça ao agente no chat: “instale o Antigravity CLI (agy)”.
         </Text>
       ) : null}
       {x.installed && !isDefault ? (
@@ -185,12 +187,16 @@ export function CredentialsCard() {
   const t = useTheme();
   const ops = useOpsStyles();
   const toast = useToast();
-  const envs = useLoad(() => provApi.envs(), []);
+  const { coolify } = useAuth();
+  const envs = useLoad(coolify ? () => provApi.envs() : null, [coolify]);
   const [edit, setEdit] = useState<any>(null);
   const [val, setVal] = useState('');
   const [busy, run] = useAction(toast);
-  const byKey: Record<string, any> = Object.fromEntries((envs.data || []).map((e: any) => [e.key, e]));
+  const envList = Array.isArray(envs.data) ? envs.data : [];
+  const envsReady = coolify && !envs.loading && !envs.error && Array.isArray(envs.data);
+  const byKey: Record<string, any> = Object.fromEntries(envList.map((e: any) => [e.key, e]));
   const save = async () => {
+    if (!envsReady || !edit) return;
     const r = await run(
       'save',
       () => (byKey[edit.key] ? provApi.setEnv(edit.key, val) : provApi.addEnv(edit.key, val)),
@@ -203,10 +209,20 @@ export function CredentialsCard() {
     }
   };
   const restart = async () => {
+    if (!coolify) return;
     if (!(await confirmAsk('Reiniciar agente?', 'O agente fica indisponível por alguns instantes.', 'Reiniciar'))) return;
     haptic.warning();
     run('restart', () => provApi.restart(), 'Reinício solicitado');
   };
+  if (!coolify) {
+    return (
+      <Card title="Credenciais e opções (Coolify)" icon="key-outline">
+        <Text style={ops.muted}>
+          Integração com Coolify não configurada neste servidor. Use o Cofre de Credenciais para gerenciar chaves.
+        </Text>
+      </Card>
+    );
+  }
   return (
     <Card
       title="Credenciais e opções (Coolify)"
@@ -246,6 +262,7 @@ export function CredentialsCard() {
               <IconBtn
                 icon="create-outline"
                 label="Editar"
+                disabled={!envsReady}
                 onPress={() => {
                   setEdit(k);
                   setVal(isSecret(k.key) ? '' : e?.value || '');
@@ -275,6 +292,7 @@ export function CredentialsCard() {
                 icon="save-outline"
                 sf="checkmark.circle"
                 onPress={save}
+                disabled={!envsReady}
                 busy={busy === 'save'}
               />
             </View>

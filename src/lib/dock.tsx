@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { SFSymbol } from 'sf-symbols-typescript';
 import type { IoniconsName } from '@/components/glass';
 import { api } from '@/lib/api';
@@ -306,16 +307,27 @@ export function DockProvider({ children }: { children: React.ReactNode }) {
   const [dock, setDock] = useState<string[]>(DEFAULT_DOCK);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
+  const localDockRef = useRef<string[] | null>(null);
 
-  // Carrega cache local imediatamente.
+  // Carrega cache local imediatamente (AsyncStorage com migração suave do SecureStore legado).
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
-        const raw = await storage.get(DOCK_STORAGE_KEY);
+        let raw = await AsyncStorage.getItem(DOCK_STORAGE_KEY);
+        if (!raw) {
+          const legacy = await storage.get(DOCK_STORAGE_KEY);
+          if (legacy) {
+            raw = legacy;
+            await AsyncStorage.setItem(DOCK_STORAGE_KEY, legacy).catch(() => {});
+            await storage.del(DOCK_STORAGE_KEY).catch(() => {});
+          }
+        }
         if (alive && raw) {
           const parsed = JSON.parse(raw);
-          setDock(normalizeDock(parsed));
+          const normalized = normalizeDock(parsed);
+          localDockRef.current = normalized;
+          setDock(normalized);
         }
       } catch {
         // Ignora cache corrompido.
@@ -328,17 +340,24 @@ export function DockProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Sincroniza com GET /prefs quando autenticado.
+  // Sincroniza com GET /prefs após carregar o cache local e autenticar.
   useEffect(() => {
-    if (!authed) return;
+    if (!authed || !ready) return;
     let alive = true;
     api<{ dock?: unknown }>('GET', '/prefs')
       .then((res) => {
         if (!alive) return;
         if (Array.isArray(res?.dock) && res.dock.length) {
-          const normalized = normalizeDock(res.dock);
-          setDock((prev) => (isSameDock(prev, normalized) ? prev : normalized));
-          storage.set(DOCK_STORAGE_KEY, JSON.stringify(normalized)).catch(() => {});
+          const remote = normalizeDock(res.dock);
+          const local = localDockRef.current;
+          const localHasNewTabs = Boolean(
+            local && (local.includes('hoje') || local.includes('projects')),
+          );
+          if (!local || (!localHasNewTabs && !isSameDock(local, remote))) {
+            localDockRef.current = remote;
+            setDock((prev) => (isSameDock(prev, remote) ? prev : remote));
+            AsyncStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(remote)).catch(() => {});
+          }
         }
       })
       .catch(() => {
@@ -347,13 +366,14 @@ export function DockProvider({ children }: { children: React.ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [authed]);
+  }, [authed, ready]);
 
   const saveDock = useCallback(async (next: string[]) => {
     const normalized = normalizeDock(next);
     setSaving(true);
+    localDockRef.current = normalized;
     setDock(normalized);
-    await storage.set(DOCK_STORAGE_KEY, JSON.stringify(normalized)).catch(() => {});
+    await AsyncStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(normalized)).catch(() => {});
     try {
       await api('PUT', '/prefs', { dock: normalized });
       return { synced: true, dock: normalized };

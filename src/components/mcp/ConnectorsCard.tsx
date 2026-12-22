@@ -15,6 +15,12 @@ export default function ConnectorsCard() {
   const conn = useLoad(() => mcpApi.connectors(), []);
   const [apiKey, setApiKey] = useState('');
   const [entityId, setEntityId] = useState('default');
+  const loadedEntityId = conn.data?.composio?.entityId ? String(conn.data.composio.entityId) : '';
+  const [prevLoadedEntityId, setPrevLoadedEntityId] = useState(loadedEntityId);
+  if (loadedEntityId && loadedEntityId !== prevLoadedEntityId) {
+    setPrevLoadedEntityId(loadedEntityId);
+    setEntityId(loadedEntityId);
+  }
   const [q, setQ] = useState('');
   const [apps, setApps] = useState<any>(null);
   const [busy, run] = useAction(toast);

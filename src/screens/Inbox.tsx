@@ -7,6 +7,7 @@ import { useTheme } from '@/constants/theme';
 import { NativeIcon } from '@/components/glass';
 import { Card, GlassPill } from '@/components/ui';
 import { ops } from '@/lib/ops/bridge';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { ago, useBridgeEvents, useLoad } from '@/lib/ops/util';
 import {
   Empty,
@@ -37,10 +38,20 @@ export default function InboxScreen() {
   );
 }
 
+const EMPTY_INBOX = {
+  total: 0,
+  prompts: [] as any[],
+  nudges: [] as any[],
+  drafts: [] as any[],
+  reviewTickets: [] as any[],
+  waitingWorkflows: [] as any[],
+};
+
 function InboxInner() {
   const t = useTheme();
   const opsStyles = useOpsStyles();
   const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const params = useLocalSearchParams<{ draft?: string }>();
   const focusId = params.draft ? String(params.draft) : '';
   const inbox = useLoad(() => ops.inbox(), [], 10000);
@@ -53,21 +64,22 @@ function InboxInner() {
   const autoFocused = useRef('');
   const fetched = useRef('');
 
-  const data = inbox.data || {
-    total: 0,
-    prompts: [],
-    nudges: [],
-    drafts: [],
-    reviewTickets: [],
-    waitingWorkflows: [],
-  };
-  const drafts: any[] = data.drafts || [];
+  const data = useMemo(
+    () => (inbox.data && !Array.isArray(inbox.data) ? inbox.data : EMPTY_INBOX),
+    [inbox.data],
+  );
+  const drafts: any[] = useMemo(
+    () => (Array.isArray(data.drafts) ? data.drafts : []),
+    [data.drafts],
+  );
   const refresh = () => inbox.reload();
   useBridgeEvents(['draft', 'prompt'], () => inbox.reload());
 
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
-    const pn = [...(data.prompts || []), ...(data.nudges || [])];
+    const prompts = Array.isArray(data.prompts) ? data.prompts : [];
+    const nudges = (Array.isArray(data.nudges) ? data.nudges : []).map((n: any) => ({ ...n, kind: 'nudge' }));
+    const pn = [...prompts, ...nudges];
     if (pn.length) {
       out.push({ key: 'h-p', type: 'head', title: 'Aprovações & Nudges', icon: 'notifications-outline' });
       pn.forEach((p) => out.push({ key: 'p' + p.id, type: 'prompt', item: p }));
@@ -109,24 +121,21 @@ function InboxInner() {
     if (!focusId) {
       autoFocused.current = '';
       fetched.current = '';
-      setHighlight('');
-      setReceipt(null);
-      setRLoading(false);
-      setRError('');
       return;
     }
     const match = drafts.find((d) => d.id === focusId);
     if (match) {
-      setHighlight(focusId);
-      setReceipt(null);
-      setRError('');
-      setRLoading(false);
       if (autoFocused.current !== focusId) {
         autoFocused.current = focusId;
         const idx = rows.findIndex((r) => r.key === 'd' + focusId);
-        if (idx >= 0) {
-          setTimeout(() => listRef.current?.scrollToIndex({ index: idx, viewPosition: 0.2, animated: true }), 250);
-        }
+        const id = setTimeout(() => {
+          setHighlight(focusId);
+          setReceipt(null);
+          setRError('');
+          setRLoading(false);
+          if (idx >= 0) listRef.current?.scrollToIndex({ index: idx, viewPosition: 0.2, animated: true });
+        }, 50);
+        return () => clearTimeout(id);
       }
       return;
     }
@@ -134,31 +143,40 @@ function InboxInner() {
     if (fetched.current === focusId) return;
     fetched.current = focusId;
     let cancelled = false;
-    setRLoading(true);
-    setRError('');
-    ops
-      .draft(focusId)
-      .then((d) => {
-        if (!cancelled) {
-          setReceipt(d);
-          setRError('');
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) {
-          setReceipt(null);
-          setRError(
-            e?.status === 404 ? `Rascunho #${focusId} não encontrado.` : e?.message || 'Erro ao carregar rascunho.',
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setRLoading(false);
-      });
+    const raf = requestAnimationFrame(() => {
+      if (cancelled) return;
+      setRLoading(true);
+      setRError('');
+      ops
+        .draft(focusId)
+        .then((d) => {
+          if (!cancelled) {
+            setReceipt(d);
+            setRError('');
+          }
+        })
+        .catch((e) => {
+          if (!cancelled) {
+            setReceipt(null);
+            setRError(
+              e?.status === 404 ? `Rascunho #${focusId} não encontrado.` : e?.message || 'Erro ao carregar rascunho.',
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setRLoading(false);
+        });
+    });
     return () => {
       cancelled = true;
+      cancelAnimationFrame(raf);
     };
   }, [focusId, drafts, inbox.loading, inbox.data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeHighlight = focusId ? highlight : '';
+  const activeReceipt = focusId ? receipt : null;
+  const activeRLoading = focusId ? rLoading : false;
+  const activeRError = focusId ? rError : '';
 
   const header = (
     <View style={{ gap: 12, paddingBottom: 4 }}>
@@ -174,16 +192,16 @@ function InboxInner() {
       </View>
       <ErrorLine error={inbox.error} onRetry={() => inbox.reload()} />
       <DraftReceipt
-        draft={receipt}
-        loading={rLoading}
-        error={rError}
+        draft={activeReceipt}
+        loading={activeRLoading}
+        error={activeRError}
         onDismiss={() => {
           setReceipt(null);
           setRError('');
           router.setParams({ draft: '' } as any);
         }}
       />
-      {data.total === 0 && !inbox.loading && !receipt && !rLoading ? (
+      {data.total === 0 && !inbox.loading && !activeReceipt && !activeRLoading ? (
         <Card>
           <Empty title="Tudo limpo!" text="Nenhuma pendência aguardando sua decisão agora." />
         </Card>
@@ -208,8 +226,8 @@ function InboxInner() {
         <DraftCard
           d={r.item}
           refresh={refresh}
-          highlighted={highlight === r.item.id}
-          startEditing={highlight === r.item.id}
+          highlighted={activeHighlight === r.item.id}
+          startEditing={activeHighlight === r.item.id}
           onReceipt={setReceipt}
         />
       );
@@ -227,7 +245,7 @@ function InboxInner() {
         <SmallBtn
           icon="git-branch-outline"
           label="Ver Workflow"
-          onPress={() => router.push('/workflows' as any)}
+          onPress={() => navigateScreen('workflows')}
         />
       </Card>
     );
@@ -242,6 +260,7 @@ function InboxInner() {
         keyExtractor={(r) => r.key}
         renderItem={renderItem}
         ListHeaderComponent={header}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 40 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"

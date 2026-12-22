@@ -12,6 +12,7 @@ import { useTheme, type ThemeColors } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
 import { Card } from '@/components/ui';
 import { authHeaders } from '@/lib/api';
+import { useDock } from '@/lib/dock';
 import { hashToRoute } from '@/lib/ops/nav';
 import { ago, dateTime, useAction, useLoad } from '@/lib/ops/util';
 import { Badge, Chip, Empty, ErrorLine, IconBtn, Label, MenuRow, Sheet, SmallBtn, confirmAsk, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
@@ -86,9 +87,10 @@ export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; on
   const insets = useSafeAreaInsets();
   const toast = useToast();
   const router = useRouter();
-  const { width } = useWindowDimensions();
+  const { dock } = useDock();
+  const { width, height } = useWindowDimensions();
   const chats = useLoad(() => computerApi.chats(), []);
-  const webChats = useMemo(() => (chats.data || []).filter((c: any) => c.kind === 'web' && !c.archived), [chats.data]);
+  const webChats = useMemo(() => (Array.isArray(chats.data) ? chats.data : []).filter((c: any) => c.kind === 'web' && !c.archived), [chats.data]);
   const [chatId, setChatId] = useState('');
   const [note, setNote] = useState('');
   const [b64, setB64] = useState('');
@@ -98,10 +100,13 @@ export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; on
   const [sending, setSending] = useState(false);
   const [sendErr, setSendErr] = useState('');
   const web = useRef<WebView<object>>(null);
-  const noteRef = useRef(note); noteRef.current = note;
-  const chatRef = useRef(chatId); chatRef.current = chatId;
-
-  useEffect(() => { if (!chatId && webChats.length) setChatId(webChats[0].id); }, [webChats, chatId]);
+  const noteRef = useRef(note);
+  const chatRef = useRef(chatId);
+  const effectiveChatId = chatId || webChats[0]?.id || '';
+  useEffect(() => {
+    noteRef.current = note;
+    chatRef.current = effectiveChatId;
+  });
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -138,7 +143,7 @@ export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; on
         await computerApi.send(targetId, msg, [{ name: 'tela-anotada.png', type: 'image/png', data: m.data }]);
         toast('Anotação enviada ao chat');
         onClose();
-        const r = hashToRoute('#/chat/' + String(targetId).replace(/^web:/, ''));
+        const r = hashToRoute('#/chat/' + String(targetId).replace(/^web:/, ''), dock);
         if (r) router.push(r);
       } catch (e: any) { setSendErr(e?.message || 'Erro'); }
       setSending(false);
@@ -146,6 +151,7 @@ export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; on
   };
 
   const imgW = width - 28;
+  const imgH = Math.min(imgW * ratio, height * 0.42);
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
       <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -153,19 +159,22 @@ export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; on
           <Text style={s.mTitle} numberOfLines={1}>Anotar tela e enviar ao chat</Text>
           <IconBtn icon="close" sf="xmark" label="Fechar" onPress={onClose} />
         </View>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 14, gap: 10, paddingBottom: insets.bottom + 24 }} scrollEnabled>
+        {/* Canvas de desenho fixo acima do ScrollView para o arrasto do retângulo nunca ser roubado pela rolagem */}
+        <View style={{ paddingHorizontal: 14, paddingTop: 10, gap: 8 }}>
           <Text style={ops.muted}>Arraste sobre a captura para destacar a área desejada, adicione seu comentário e envie direto para o bot.</Text>
-          <View style={{ width: imgW, height: imgW * ratio, borderRadius: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: t.card }}>
+          <View style={{ width: imgW, height: imgH, borderRadius: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: t.card }}>
             {html ? (
               <WebView ref={web} source={{ html }} originWhitelist={['*']} scrollEnabled={false} bounces={false} overScrollMode="never"
                 style={{ flex: 1, backgroundColor: t.bg }} onMessage={(e) => onMessage(e.nativeEvent.data)} setBuiltInZoomControls={false} />
             ) : loadErr ? <View style={{ padding: 12 }}><ErrorLine error={loadErr} /></View> : <ActivityIndicator style={{ flex: 1 }} color={t.accent} />}
           </View>
           {hasRect ? <SmallBtn icon="close-circle-outline" sf="xmark.circle" label="Limpar destaque" onPress={() => web.current?.injectJavaScript('window.__clear && window.__clear(); true;')} /> : null}
+        </View>
+        <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 14, gap: 10, paddingBottom: insets.bottom + 24 }}>
           <Label>Enviar para conversa</Label>
           {chats.loading ? <ActivityIndicator color={t.accent} /> : !webChats.length ? <Text style={ops.muted}>Crie uma conversa web primeiro.</Text> : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-              {webChats.map((c: any) => <Chip key={c.id} label={c.title || c.id} on={chatId === c.id} onPress={() => setChatId(c.id)} />)}
+              {webChats.map((c: any) => <Chip key={c.id} label={c.title || c.id} on={effectiveChatId === c.id} onPress={() => setChatId(c.id)} />)}
             </ScrollView>
           )}
           <Label>Instrução / comentário</Label>

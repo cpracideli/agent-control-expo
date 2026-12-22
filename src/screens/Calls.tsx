@@ -1,6 +1,6 @@
 // Ligações: ligar com IA, discador WhatsApp (WaCalls), sessões/QR e histórico.
 // Fora do nativo: o áudio full-duplex ao vivo (AudioWorklet + WebSocket PCM) é exclusivo do navegador.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { useTheme } from '@/constants/theme';
@@ -46,14 +46,34 @@ function Inner() {
   const dialSession = selected?.paired ? selected : paired[0] || null;
   const normalized = useMemo(() => normalizeDialPhone(phoneInput, ddi55), [phoneInput, ddi55]);
 
+  const histReqIdRef = useRef(0);
   const reloadHistory = useCallback(async (sid = selected?.id) => {
-    if (!sid || !serviceStatus.running) { setHistory([]); return; }
-    setHistLoading(true); setHistError('');
-    try { setHistory(await waActions.loadHistory(sid)); }
-    catch (e: any) { setHistError(e?.message || 'Erro ao carregar histórico'); }
-    finally { setHistLoading(false); }
+    const reqId = ++histReqIdRef.current;
+    if (!sid || !serviceStatus.running) {
+      setHistory([]);
+      setHistLoading(false);
+      setHistError('');
+      return;
+    }
+    setHistLoading(true);
+    setHistError('');
+    try {
+      const rows = await waActions.loadHistory(sid);
+      if (reqId !== histReqIdRef.current) return;
+      setHistory(rows);
+    } catch (e: any) {
+      if (reqId !== histReqIdRef.current) return;
+      setHistError(e?.message || 'Erro ao carregar histórico');
+    } finally {
+      if (reqId === histReqIdRef.current) setHistLoading(false);
+    }
   }, [selected?.id, serviceStatus.running]);
-  useEffect(() => { reloadHistory(selected?.id); }, [selected?.id, historyVersion, serviceStatus.running]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      void reloadHistory(selected?.id);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [selected?.id, historyVersion, serviceStatus.running, reloadHistory]);
 
   const dial = async (override?: string) => {
     const phone = normalizeDialPhone(override !== undefined ? override : phoneInput, ddi55);

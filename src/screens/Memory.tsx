@@ -30,9 +30,12 @@ function Inner() {
   useEffect(() => {
     const l = parseMemLink(params);
     if (!l) return;
-    setTab(l.tab);
-    if (l.tab !== 'graph' && (l.file || l.path || l.project)) setLink(l);
-    router.setParams({ id: '', tab: '', file: '', project: '', path: '' } as any);
+    const raf = requestAnimationFrame(() => {
+      router.setParams({ id: '', tab: '', file: '', project: '', path: '' } as any);
+      setTab(l.tab);
+      if (l.tab !== 'graph' && (l.file || l.path || l.project)) setLink(l);
+    });
+    return () => cancelAnimationFrame(raf);
   }, [params.id, params.tab, params.file, params.project, params.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const clearLink = useCallback(() => setLink(null), []);

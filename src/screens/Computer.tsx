@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme, type ThemeColors } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { GroupedList, GroupedRow } from '@/components/ui';
+import { useInTab } from '@/components/TabScreenWrap';
 import { ago, useAction, useLoad } from '@/lib/ops/util';
 import { ErrorLine, Sheet, SmallBtn, ToastHost, confirmAsk, haptic, iconToSf, kitStyles, useOpsStyles, useToast, type IconName } from '@/components/ops/kit';
 import {
@@ -39,6 +40,7 @@ function Inner() {
   const s = useMemo(() => makeStyles(t), [t]);
   const toast = useToast();
   const insets = useSafeAreaInsets();
+  const inTab = useInTab();
   const { width: winW, height: winH } = useWindowDimensions();
   const st = useLoad(() => computerApi.status(), [], 5000);
   const tl = useLoad(() => computerApi.timeline(), [], 15000);
@@ -64,7 +66,7 @@ function Inner() {
   const [kbdFeedback, flashKbdFeedback] = useFeedback();
   const [needFilled, setNeedFilled] = useState(false);
   const [needTick, setNeedTick] = useState(() => Date.now());
-  const needLocalStartRef = useRef(0);
+  const [needLocalStart, setNeedLocalStart] = useState(0);
   const [cursorEnabled, setCursorEnabled] = useState(true);
   const [canvasRect, setCanvasRect] = useState<Rect | null>(null);
   const [fbSize, setFbSize] = useState({ w: 1280, h: 800 });
@@ -86,16 +88,42 @@ function Inner() {
   const vncLegacyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const vncReconnectFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const vncProtocolSeenRef = useRef(false);
-  const fbSizeRef = useRef(fbSize); fbSizeRef.current = fbSize;
-  const cursorRef = useRef(cursor); cursorRef.current = cursor;
+  const fbSizeRef = useRef(fbSize);
+  const cursorRef = useRef(cursor);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const badgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rippleTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>());
   const rippleSeqRef = useRef(0);
-  const toastRef = useRef(toast); toastRef.current = toast;
+  const toastRef = useRef(toast);
+  const sheetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    fbSizeRef.current = fbSize;
+    cursorRef.current = cursor;
+    toastRef.current = toast;
+  });
+
+  useEffect(
+    () => () => {
+      if (sheetTimerRef.current) clearTimeout(sheetTimerRef.current);
+    },
+    [],
+  );
+
+  const openAfterClose = useCallback((fn: () => void) => {
+    if (sheetTimerRef.current) clearTimeout(sheetTimerRef.current);
+    sheetTimerRef.current = setTimeout(() => {
+      sheetTimerRef.current = null;
+      fn();
+    }, 300);
+  }, []);
 
   useEffect(() => { AsyncStorage.getItem(CURSOR_PREF_KEY).then((v) => { if (v === '0') setCursorEnabled(false); }).catch(() => {}); }, []);
-  useEffect(() => { setLiveState(null); }, [st.data]);
+  const [prevStData, setPrevStData] = useState(st.data);
+  if (st.data !== prevStData) {
+    setPrevStData(st.data);
+    if (liveState !== null) setLiveState(null);
+  }
 
   const d: ComputerStatus | null = st.data || liveState ? { ...(st.data || {}), ...(liveState || {}) } : null;
   const running = d?.status === 'running';
@@ -168,18 +196,41 @@ function Inner() {
 
   useEffect(() => { syncViewerControl(); }, [syncViewerControl]);
 
+  const [prevViewerRunKey, setPrevViewerRunKey] = useState(`${running ? 1 : 0}|${viewerKey}`);
+  const viewerRunKey = `${running ? 1 : 0}|${viewerKey}`;
+  if (viewerRunKey !== prevViewerRunKey) {
+    setPrevViewerRunKey(viewerRunKey);
+    if (!running) {
+      setCanvasRect(null);
+      setViewportRect(null);
+    }
+    setVncState('connecting');
+    setVncAttempt(1);
+    setZoomState(DEFAULT_ZOOM);
+    setPointerMode('touch');
+    setZoomSupported(false);
+  }
+
   useEffect(() => {
-    if (!running) { clearVncTimers(); setCanvasRect(null); setViewportRect(null); }
-    setVncState('connecting'); setVncAttempt(1); setZoomState(DEFAULT_ZOOM); setPointerMode('touch'); setZoomSupported(false);
+    if (!running) clearVncTimers();
     vncProtocolSeenRef.current = false;
   }, [running, viewerKey, clearVncTimers]);
 
   useEffect(() => () => clearVncTimers(), [clearVncTimers]);
 
   useEffect(() => {
-    if (human || !running || !cursorEnabled) clearCursorVisuals();
-    if (!human || !running) setKbdOpen(false);
+    if (human || !running || !cursorEnabled) {
+      const raf = requestAnimationFrame(() => clearCursorVisuals());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
   }, [human, running, cursorEnabled, clearCursorVisuals]);
+
+  const [prevKbdAllow, setPrevKbdAllow] = useState(human && running);
+  if ((human && running) !== prevKbdAllow) {
+    setPrevKbdAllow(human && running);
+    if (!(human && running) && kbdOpen) setKbdOpen(false);
+  }
 
   useEffect(() => () => {
     clearCursorVisuals();
@@ -443,18 +494,32 @@ function Inner() {
   };
 
   // ---------- need-human ----------
+  const [prevNeeds, setPrevNeeds] = useState(needs);
+  if (needs !== prevNeeds) {
+    setPrevNeeds(needs);
+    if (!needs) {
+      if (needFilled) setNeedFilled(false);
+      if (needLocalStart !== 0) setNeedLocalStart(0);
+    }
+  }
   useEffect(() => {
-    if (!needs) { setNeedFilled(false); needLocalStartRef.current = 0; return undefined; }
-    if (!needLocalStartRef.current) needLocalStartRef.current = Date.now();
-    setNeedTick(Date.now());
+    if (!needs) return undefined;
+    const raf = requestAnimationFrame(() => {
+      const now = Date.now();
+      setNeedLocalStart((prev) => prev || now);
+      setNeedTick(now);
+    });
     const id = setInterval(() => setNeedTick(Date.now()), 1000);
-    return () => clearInterval(id);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearInterval(id);
+    };
   }, [needs]);
 
   const needInfo = useMemo<NeedInfo | null>(() => {
     if (!needs) return null;
     const nh: any = d?.needsHuman || {};
-    const startedAt = parseTs(nh.since || nh.at || nh.startedAt || nh.createdAt) || needLocalStartRef.current || needTick;
+    const startedAt = parseTs(nh.since || nh.at || nh.startedAt || nh.createdAt) || needLocalStart || needTick;
     const elapsedSec = Math.max(0, Math.floor((needTick - startedAt) / 1000));
     const expiresAt = parseTs(nh.expiresAt || nh.deadline);
     const limitSec = Number(nh.timeoutSec || nh.limitSec || 0) || (expiresAt > startedAt ? Math.round((expiresAt - startedAt) / 1000) : 0);
@@ -465,7 +530,7 @@ function Inner() {
     const step = !human ? 1 : (hasVaultStep && !needFilled ? 2 : totalSteps);
     const steps = hasVaultStep ? ['Assumir controle', 'Preencher do Cofre', 'Já fiz, devolver ao bot'] : ['Assumir controle', 'Já fiz, devolver ao bot'];
     return { reason: nh.reason || T.needsYou, bot: nh.bot || nh.botName || '', chatTitle: nh.chatTitle || '', elapsedSec, remainingSec, progressPct, hasVaultStep, totalSteps, step, steps };
-  }, [needs, d?.needsHuman, needTick, topSuggestedSecret, human, needFilled]);
+  }, [needs, d?.needsHuman, needLocalStart, needTick, topSuggestedSecret, human, needFilled]);
 
   // ---------- tela cheia + HUD ----------
   const clearHudTimer = useCallback(() => { if (hudTimerRef.current) { clearTimeout(hudTimerRef.current); hudTimerRef.current = null; } }, []);
@@ -485,17 +550,27 @@ function Inner() {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { exitFullscreen(); return true; });
     return () => sub.remove();
   }, [fs, exitFullscreen]);
-  useEffect(() => { if (!running && fs) setFs(false); }, [running, fs]);
+  if (!running && fs) {
+    setFs(false);
+  }
 
   useEffect(() => {
     if (!fs) return;
-    if (hudPinned || sheet === 'vault' || needs) { clearHudTimer(); setHudOpen(true); }
-    else if (hudOpen) bumpHud();
+    if (hudPinned || sheet === 'vault' || needs) {
+      clearHudTimer();
+    } else if (hudOpen) {
+      clearHudTimer();
+      hudTimerRef.current = setTimeout(() => {
+        hudTimerRef.current = null;
+        setHudOpen(false);
+      }, 3200);
+    }
   }, [fs, hudPinned, sheet, needs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // O retângulo do canvas muda quando a WebView muda de tamanho (rotação, tela cheia, teclado).
   useEffect(() => { const t1 = setTimeout(requestCanvasRect, 200); return () => clearTimeout(t1); }, [winW, winH, kbdOpen, requestCanvasRect]);
 
+  const fsTop = inTab ? 6 : insets.top + 6;
   const hudVisible = fs && (hudOpen || hudPinned || sheet === 'vault' || needs);
 
   const streamStatus = useMemo(() => {
@@ -574,7 +649,7 @@ function Inner() {
                 </View>
               ) : null}
               {vncState === 'reconnecting' || vncState === 'disconnected' ? (
-                <GlassSurface style={[s.stateBar, { top: fs ? insets.top + 54 : 8, borderColor: vncState === 'disconnected' ? t.danger : t.warn }]}>
+                <GlassSurface style={[s.stateBar, { top: fs ? fsTop + 48 : 8, borderColor: vncState === 'disconnected' ? t.danger : t.warn }]}>
                   <Dot color={vncState === 'disconnected' ? t.danger : t.warn} />
                   <Text style={{ color: t.text, fontSize: 12.5, fontWeight: '500', flex: 1 }}>{vncState === 'disconnected' ? 'Conexão VNC perdida' : 'Reconectando à tela remota…'}</Text>
                   <SmallBtn icon="refresh" sf="arrow.clockwise" label="Reconectar" onPress={reconnectViewer} />
@@ -584,7 +659,7 @@ function Inner() {
               {fs ? (
                 <>
                   {!hudVisible ? (
-                    <Pressable onPress={() => { glassHaptic.light(); bumpHud(); }} style={[s.fsHandleWrap, { top: insets.top + 6 }]} accessibilityLabel="Mostrar controles">
+                    <Pressable onPress={() => { glassHaptic.light(); bumpHud(); }} style={[s.fsHandleWrap, { top: fsTop }]} accessibilityLabel="Mostrar controles">
                       <GlassSurface isInteractive style={s.fsHandle}>
                         <Dot color={human ? t.warn : t.ok} />
                         <Text style={{ color: t.text, fontWeight: '700', fontSize: 12.5 }}>{human ? 'Você' : 'Bot'}</Text>
@@ -592,7 +667,7 @@ function Inner() {
                       </GlassSurface>
                     </Pressable>
                   ) : (
-                    <View style={[s.hud, { top: insets.top + 6, left: insets.left + 8, right: insets.right + 8 }]}>
+                    <View style={[s.hud, { top: fsTop, left: insets.left + 8, right: insets.right + 8 }]}>
                       <GlassSurface style={s.hudCap}>
                         <Dot color={human ? t.warn : t.ok} />
                         <Text style={s.hudLbl} numberOfLines={1}>{human ? T.youHaveControl : 'Bot no controle'}</Text>
@@ -675,17 +750,17 @@ function Inner() {
       ) : null}
       {sheet === 'more' ? (
         <MoreSheet running={running} cursorEnabled={cursorEnabled} busy={busy} onToggleCursor={toggleCursor}
-          onAnnotate={() => { setSheet(null); setAnnotating(true); }}
-          onTeach={() => { setSheet(null); teach(); }}
-          onScreenshot={() => { setSheet(null); setImage({ uri: computerUrls.screenshot(), title: T.screenshot }); }}
+          onAnnotate={() => { setSheet(null); openAfterClose(() => setAnnotating(true)); }}
+          onTeach={() => { setSheet(null); openAfterClose(() => { void teach(); }); }}
+          onScreenshot={() => { setSheet(null); openAfterClose(() => setImage({ uri: computerUrls.screenshot(), title: T.screenshot })); }}
           onReconnect={() => { setSheet(null); reconnectViewer(); }}
-          onStop={() => { setSheet(null); stop(); }}
+          onStop={() => { setSheet(null); openAfterClose(() => { void stop(); }); }}
           onStart={() => { setSheet(null); start(); }}
           onClose={() => setSheet(null)} />
       ) : null}
       {sheet === 'timeline' ? (
         <TimelineSheet frames={frames} running={running} busy={busy} onCapture={capture}
-          onOpen={(f) => { setSheet(null); setImage({ uri: computerUrls.frame(f.id), title: frameTitle(f) }); }} onClose={() => setSheet(null)} />
+          onOpen={(f) => { setSheet(null); openAfterClose(() => setImage({ uri: computerUrls.frame(f.id), title: frameTitle(f) })); }} onClose={() => setSheet(null)} />
       ) : null}
       {sheet === 'bridge' ? (
         <Sheet visible title="Meus Computadores — Local Bridge" onClose={() => setSheet(null)} full>

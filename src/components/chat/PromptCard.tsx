@@ -103,6 +103,9 @@ function PromptCardItem({
       setCustomOpen(false);
       if (step < questions.length - 1) setStep(step + 1);
       else submitAll(next);
+    } else if (curMulti && selList.length) {
+      const merged = [...selList, v];
+      onReply(p, merged.join(', '), v, '', pin, merged);
     } else {
       onReply(p, v, v, '', pin);
     }

@@ -85,6 +85,12 @@ export function ChatListSheet({
   const [chan, setChan] = useState('all');
   const [proj, setProj] = useState('');
   const [menuFor, setMenuFor] = useState<Chat | null>(null);
+  const [prevVisible, setPrevVisible] = useState(visible);
+  const insets = useSafeAreaInsets();
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (!visible && menuFor) setMenuFor(null);
+  }
   const channels = useMemo(() => linkedChannels(chats), [chats]);
   const projList = useMemo(() => (projects || []).filter((p) => p && !p.archived), [projects]);
   const projById = useMemo(() => Object.fromEntries(projList.map((p) => [p.id, p])), [projList]);
@@ -286,30 +292,83 @@ export function ChatListSheet({
         }
       />
 
-      <ActionMenu
-        visible={Boolean(menuFor)}
-        title={menuFor?.title || ''}
-        onClose={() => setMenuFor(null)}
-        items={
-          menuFor
-            ? [
-                {
-                  icon: 'pin-outline',
-                  label: menuFor.pinned ? 'Desafixar' : 'Fixar',
-                  onPress: () => onTogglePin(menuFor),
-                },
-                { icon: 'folder-outline', label: 'Mover para projeto', onPress: () => onMove(menuFor) },
-                { icon: 'pencil-outline', label: 'Renomear', onPress: () => onRename(menuFor) },
-                {
-                  icon: 'archive-outline',
-                  label: menuFor.archived ? 'Desarquivar' : 'Arquivar',
-                  onPress: () => onToggleArchive(menuFor),
-                },
-                { icon: 'trash-outline', label: 'Apagar', danger: true, onPress: () => onDelete(menuFor) },
-              ]
-            : []
-        }
-      />
+      {menuFor ? (
+        <View style={s.inlineOverlay}>
+          <Pressable style={s.inlineScrim} onPress={() => setMenuFor(null)} accessibilityLabel="Fechar ações" />
+          <View
+            style={[
+              s.inlineCard,
+              {
+                backgroundColor: t.bg,
+                borderColor: t.border,
+                paddingBottom: Math.max(insets.bottom, 16) + 8,
+              },
+            ]}
+          >
+            <View style={s.inlineHead}>
+              <Text style={[s.title, { color: t.text, flex: 1 }]} numberOfLines={1}>
+                {menuFor.title || 'Ações'}
+              </Text>
+              <IconBtn icon="close" size={16} color={t.muted} label="Fechar" onPress={() => setMenuFor(null)} />
+            </View>
+            <MenuGroup>
+              <MenuRow
+                grouped
+                icon="pin-outline"
+                label={menuFor.pinned ? 'Desafixar' : 'Fixar'}
+                onPress={() => {
+                  const target = menuFor;
+                  setMenuFor(null);
+                  onTogglePin(target);
+                }}
+              />
+              <MenuRow
+                grouped
+                icon="folder-outline"
+                label="Mover para projeto"
+                onPress={() => {
+                  const target = menuFor;
+                  setMenuFor(null);
+                  onMove(target);
+                }}
+              />
+              <MenuRow
+                grouped
+                icon="pencil-outline"
+                label="Renomear"
+                onPress={() => {
+                  const target = menuFor;
+                  setMenuFor(null);
+                  onRename(target);
+                }}
+              />
+              <MenuRow
+                grouped
+                icon="archive-outline"
+                label={menuFor.archived ? 'Desarquivar' : 'Arquivar'}
+                onPress={() => {
+                  const target = menuFor;
+                  setMenuFor(null);
+                  onToggleArchive(target);
+                }}
+              />
+            </MenuGroup>
+            <MenuGroup>
+              <MenuRow
+                grouped
+                icon="trash-outline"
+                label="Apagar"
+                danger
+                onPress={() => {
+                  const target = menuFor;
+                  setMenuFor(null);
+                  onDelete(target);
+                }}
+              />
+            </MenuGroup>
+          </View>
+        </View>
+      ) : null}
     </Sheet>
   );
 }
@@ -389,7 +448,8 @@ export function modelLabel(chat: any, providers: any) {
   const id = agy
     ? chat.agyModel
     : (ds ? chat.dsModel || chat.model : chat.model) || chat.effModel || prov.defaultModel;
-  const m = prov.models?.find((x: any) => x.id === id);
+  const provModels = Array.isArray(prov?.models) ? prov.models : [];
+  const m = provModels.find((x: any) => x.id === id);
   return {
     name: m ? m.label : id || provName(chat.provider),
     effort: (agy ? chat.agyEffort : chat.effort || chat.effEffort) || '',
@@ -422,10 +482,10 @@ export function ModelPickerSheet({
   lockHint: string;
 }) {
   const t = useTheme();
-  const [, tick] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!visible) return;
-    const x = setInterval(() => tick((n) => n + 1), 30000);
+    const x = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(x);
   }, [visible]);
 
@@ -437,16 +497,16 @@ export function ModelPickerSheet({
     );
   }
 
-  const now = Date.now();
   const prov = providers.providers.find((p: any) => p.id === chat.provider) || providers.providers[0];
+  const models = Array.isArray(prov?.models) ? prov.models : [];
   const agy = chat.provider === 'antigravity';
   const ds = chat.provider === 'deepseek';
   const currentModel = agy ? chat.agyModel : ds ? chat.dsModel || chat.model : chat.model;
-  const agyModel = agy && prov.models.find((m: any) => m.id === chat.agyModel);
+  const agyModel = agy && models.find((m: any) => m.id === chat.agyModel);
   const efforts: string[] = agy ? (agyModel ? agyModel.efforts || [] : []) : prov.efforts || [];
   const currentEffort = agy ? chat.agyEffort : chat.effort;
   const rawDef = (!currentModel && chat.effModel) || prov.defaultModel || '';
-  const defObj = prov.models.find((m: any) => m.id === rawDef);
+  const defObj = models.find((m: any) => m.id === rawDef);
   const defaultLabel = agy ? 'Modelo padrão' : `Padrão da conta (${defObj ? defObj.label : rawDef || '—'})`;
   const provLimit = getProviderPickerLimit(usage, prov.id, providers, now);
   const auto = !autoMode.locked;
@@ -550,7 +610,7 @@ export function ModelPickerSheet({
                 }
               }}
             />
-            {prov.models.map((m: any) => {
+            {models.map((m: any) => {
               const active = currentModel === m.id;
               const ml = !provLimit
                 ? getProviderLimitStatus(
@@ -619,7 +679,7 @@ export function LimitSheet({
   onClose: () => void;
 }) {
   const t = useTheme();
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!limit) return;
     const x = setInterval(() => setNow(Date.now()), 1000);
@@ -720,9 +780,12 @@ export function TextPromptSheet({
   const t = useTheme();
   const [v, setV] = useState(initial);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
+  const openKey = `${visible ? 1 : 0}:${initial}`;
+  const [prevKey, setPrevKey] = useState(openKey);
+  if (openKey !== prevKey) {
+    setPrevKey(openKey);
     if (visible) setV(initial);
-  }, [visible, initial]);
+  }
   return (
     <Sheet visible={visible} title={title} onClose={onClose}>
       {hint ? <Text style={[s.sub, { color: t.muted }]}>{hint}</Text> : null}
@@ -1276,5 +1339,28 @@ const s = StyleSheet.create({
     padding: 12,
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  inlineOverlay: {
+    ...StyleSheet.absoluteFill,
+    justifyContent: 'flex-end',
+    zIndex: 20,
+  },
+  inlineScrim: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0,0,0,0.38)',
+  },
+  inlineCard: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    gap: 10,
+  },
+  inlineHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 2,
   },
 });

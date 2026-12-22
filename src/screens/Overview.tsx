@@ -1,12 +1,13 @@
 // Visão geral: status do container/ponte, totais, execuções, ações do Coolify, conversas e envio de WhatsApp.
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { Button, Card, GroupedList, GroupedRow, Input, SectionHeader } from '@/components/ui';
 import { ProvIcon } from '@/components/ProvIcon';
+import { useAuth } from '@/lib/auth';
 import { ops } from '@/lib/ops/bridge';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { ago, dur, usd, useAction, useLoad } from '@/lib/ops/util';
 import {
   Badge,
@@ -73,8 +74,9 @@ function Inner() {
   const t = useTheme();
   const opsStyles = useOpsStyles();
   const toast = useToast();
-  const router = useRouter();
-  const app = useLoad(() => ops.coolifyStatus(), [], 20000);
+  const navigateScreen = useNavigateScreen();
+  const { coolify } = useAuth();
+  const app = useLoad(coolify ? () => ops.coolifyStatus() : null, [coolify], 20000);
   const ov = useLoad(() => ops.overview(), [], 10000);
   const chats = useLoad(() => ops.chats(), [], 20000);
   const [busy, run] = useAction(toast);
@@ -82,26 +84,29 @@ function Inner() {
   const [msg, setMsg] = useState('');
   const [more, setMore] = useState(false);
 
-  const all = chats.data || [];
+  const all: any[] = Array.isArray(chats.data) ? chats.data : [];
   const vis = more ? all : all.slice(0, 8);
-  const waChats = all.filter((c) => c.kind === 'whatsapp');
+  const waChats = all.filter((c) => c?.kind === 'whatsapp');
   const tot = all.reduce(
     (a, c) => ({
-      runs: a.runs + c.totals.runs,
-      cost: a.cost + c.totals.cost,
-      ms: a.ms + c.totals.ms,
-      errors: a.errors + c.totals.errors,
+      runs: a.runs + (c?.totals?.runs || 0),
+      cost: a.cost + (c?.totals?.cost || 0),
+      ms: a.ms + (c?.totals?.ms || 0),
+      errors: a.errors + (c?.totals?.errors || 0),
     }),
     { runs: 0, cost: 0, ms: 0, errors: 0 },
   );
   const o = ov.data;
+  const running: any[] = Array.isArray(o?.running) ? o.running : [];
 
   const restart = async () => {
+    if (!coolify) return;
     if (await confirmAsk('Reiniciar o agente?', 'Tarefas em andamento serão interrompidas.', 'Reiniciar')) {
       run('restart', ops.coolifyRestart, 'Reinício solicitado');
     }
   };
   const redeploy = async () => {
+    if (!coolify) return;
     if (await confirmAsk('Fazer redeploy?', 'Fazer redeploy do agente (puxa o compose do repo)?', 'Redeploy')) {
       run('deploy', ops.coolifyDeploy, 'Deploy enfileirado');
     }
@@ -113,7 +118,7 @@ function Inner() {
     if (r) setMsg('');
   };
   const refreshAll = async () => {
-    await Promise.all([app.reload(), ov.reload(), chats.reload()]);
+    await Promise.all([coolify ? app.reload() : Promise.resolve(), ov.reload(), chats.reload()]);
   };
   const [pulling, setPulling] = useState(false);
 
@@ -127,18 +132,24 @@ function Inner() {
       }}
     >
       <ErrorLine error={ov.error ? 'Bridge: ' + ov.error : undefined} onRetry={() => ov.reload()} />
-      <ErrorLine error={app.error ? 'Coolify: ' + app.error : undefined} onRetry={() => app.reload()} />
+      {coolify ? (
+        <ErrorLine error={app.error ? 'Coolify: ' + app.error : undefined} onRetry={() => app.reload()} />
+      ) : null}
 
       <View style={s.grid}>
         <Stat icon="cube-outline" label="Container">
-          <Badge kind={statusKind(app.data?.status)}>{app.data?.status || '…'}</Badge>
+          {coolify ? (
+            <Badge kind={statusKind(app.data?.status)}>{app.data?.status || '…'}</Badge>
+          ) : (
+            <Badge kind="muted">não configurado</Badge>
+          )}
         </Stat>
         <Stat
           icon="hardware-chip-outline"
           label="Ponte"
-          sub={o ? 'ativa há ' + dur(o.uptime * 1000) : undefined}
+          sub={o ? 'ativa há ' + dur((o.uptime || 0) * 1000) : undefined}
         >
-          {o ? 'v' + String(o.version).slice(0, 7) : ov.error ? 'offline' : '…'}
+          {o ? 'v' + String(o.version || '').slice(0, 7) : ov.error ? 'offline' : '…'}
         </Stat>
         <Stat icon="pulse-outline" label="Execuções" sub={`${tot.errors} com erro`}>
           {String(tot.runs)}
@@ -151,51 +162,62 @@ function Inner() {
         </Stat>
       </View>
 
-      <Section icon="play-outline" title="Em andamento" count={o ? o.running.length : undefined}>
-        {o && !o.running.length ? <Text style={opsStyles.muted}>Nada rodando agora.</Text> : null}
-        {o?.running.map((r: any) => (
-          <View key={r.chatId} style={[kitStyles.row, s.runItem, { backgroundColor: t.sunken }]}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: t.text, fontWeight: '600', fontSize: 14.5 }}>
-                {r.chatId.startsWith('web:') ? 'Web' : r.chatId.split('@')[0]}
-              </Text>
-              <Text style={opsStyles.muted} numberOfLines={2}>
-                "{r.prompt}" · há {ago(r.started)}
-              </Text>
+      <Section icon="play-outline" title="Em andamento" count={o ? running.length : undefined}>
+        {o && !running.length ? <Text style={opsStyles.muted}>Nada rodando agora.</Text> : null}
+        {running.map((r: any, idx: number) => {
+          const cid = String(r?.chatId || '');
+          return (
+            <View key={cid || String(idx)} style={[kitStyles.row, s.runItem, { backgroundColor: t.sunken }]}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ color: t.text, fontWeight: '600', fontSize: 14.5 }}>
+                  {cid.startsWith('web:') ? 'Web' : cid.split('@')[0] || 'Execução'}
+                </Text>
+                <Text style={opsStyles.muted} numberOfLines={2}>
+                  “{r?.prompt || ''}” · há {ago(r?.started)}
+                </Text>
+              </View>
+              <SmallBtn
+                variant="danger"
+                icon="stop"
+                label="Parar"
+                busy={busy === cid}
+                onPress={() => stopRun(r)}
+              />
             </View>
-            <SmallBtn
-              variant="danger"
-              icon="stop"
-              label="Parar"
-              busy={busy === r.chatId}
-              onPress={() => stopRun(r)}
-            />
-          </View>
-        ))}
+          );
+        })}
       </Section>
 
       <Section icon="cube-outline" title="Ações do container">
-        <Text style={opsStyles.muted} numberOfLines={1}>
-          {app.data?.git_repository || '…'}@{app.data?.git_branch || ''}
-        </Text>
-        <View style={kitStyles.wrap}>
-          <SmallBtn
-            variant="warn"
-            icon="refresh"
-            label="Reiniciar"
-            disabled={Boolean(busy)}
-            onPress={restart}
-          />
-          <SmallBtn
-            icon="rocket-outline"
-            label="Redeploy"
-            disabled={Boolean(busy)}
-            onPress={redeploy}
-          />
-        </View>
-        <Text style={opsStyles.muted}>
-          Mudanças em variáveis só valem depois de reiniciar ou fazer redeploy.
-        </Text>
+        {coolify ? (
+          <>
+            <Text style={opsStyles.muted} numberOfLines={1}>
+              {app.data?.git_repository || '…'}@{app.data?.git_branch || ''}
+            </Text>
+            <View style={kitStyles.wrap}>
+              <SmallBtn
+                variant="warn"
+                icon="refresh"
+                label="Reiniciar"
+                disabled={Boolean(busy)}
+                onPress={restart}
+              />
+              <SmallBtn
+                icon="rocket-outline"
+                label="Redeploy"
+                disabled={Boolean(busy)}
+                onPress={redeploy}
+              />
+            </View>
+            <Text style={opsStyles.muted}>
+              Mudanças em variáveis só valem depois de reiniciar ou fazer redeploy.
+            </Text>
+          </>
+        ) : (
+          <Text style={opsStyles.muted}>
+            Integração com Coolify não configurada neste servidor (reinício e redeploy indisponíveis).
+          </Text>
+        )}
       </Section>
 
       <View style={{ gap: 6 }}>
@@ -207,12 +229,17 @@ function Inner() {
         ) : (
           <GroupedList>
             {vis.map((c) => {
-              const web = c.kind === 'web';
+              const web = c?.kind === 'web';
+              const lastRun = Array.isArray(c?.runs) ? c.runs.at(-1) : null;
+              const chatParam = String(c?.id || '').replace(/^web:/, '');
+              const cRuns = c?.totals?.runs || 0;
+              const cCost = c?.totals?.cost || 0;
+              const cErrs = c?.totals?.errors || 0;
               return (
                 <GroupedRow
-                  key={c.id}
-                  title={c.title}
-                  subtitle={`${c.provider} · ${c.totals.runs} execuções · ${usd(c.totals.cost)} · última ${ago((c.runs.at(-1) || {}).at) || '—'}`}
+                  key={String(c?.id || '')}
+                  title={c?.title || chatParam || 'Conversa'}
+                  subtitle={`${c?.provider || '—'} · ${cRuns} execuções · ${usd(cCost)} · última ${ago(lastRun?.at) || '—'}`}
                   icon={{
                     sf: web ? 'globe' : 'iphone',
                     fallback: web ? 'globe-outline' : 'phone-portrait-outline',
@@ -220,22 +247,18 @@ function Inner() {
                   }}
                   right={
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      {c.provider ? <ProvIcon id={c.provider} size={14} /> : null}
-                      {c.running ? (
+                      {c?.provider ? <ProvIcon id={c.provider} size={14} /> : null}
+                      {c?.running ? (
                         <Badge kind="warn">rodando</Badge>
-                      ) : c.totals.errors ? (
-                        <Badge kind="err">{c.totals.errors} erros</Badge>
+                      ) : cErrs ? (
+                        <Badge kind="err">{cErrs} erros</Badge>
                       ) : (
                         <Badge kind="ok">ok</Badge>
                       )}
                     </View>
                   }
                   chevron={web}
-                  onPress={
-                    web
-                      ? () => router.push({ pathname: '/chat', params: { chat: c.id.slice(4) } } as any)
-                      : undefined
-                  }
+                  onPress={web && chatParam ? () => navigateScreen('chat', { chat: chatParam }) : undefined}
                 />
               );
             })}
@@ -272,10 +295,10 @@ function Inner() {
           <View style={kitStyles.wrap}>
             {waChats.slice(0, 6).map((c) => (
               <Pressable
-                key={c.id}
+                key={String(c.id)}
                 onPress={() => {
                   glassHaptic.selection();
-                  setTo(c.id);
+                  setTo(String(c.id || ''));
                 }}
                 style={({ pressed }) => [
                   s.sug,

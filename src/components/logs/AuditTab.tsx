@@ -34,7 +34,7 @@ export default function AuditTab() {
 
   const list = useMemo(
     () =>
-      (a.data || []).filter((e) => {
+      (Array.isArray(a.data) ? a.data : []).filter((e) => {
         if (kind !== 'all' && e.action !== kind) return false;
         const s = q.trim().toLowerCase();
         if (!s) return true;

@@ -1,16 +1,16 @@
 // Artefatos: arquivos, imagens, áudios e documentos das conversas — filtros, busca, resumo de armazenamento, prévia,
 // player de áudio, compartilhar/baixar (expo-file-system + expo-sharing), abrir com app do sistema, anotar imagem,
 // abrir a conversa de origem, remover um / remover todos (ou os filtrados).
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { useTheme, type ThemeColors } from '@/constants/theme';
 import { GlassSurface, NativeIcon } from '@/components/glass';
 import { Card, SegmentedControl } from '@/components/ui';
 import { authHeaders } from '@/lib/api';
 import { artifactFileUrl, artifactsApi, downloadArtifact, fmtBytes, kindOf, type Artifact } from '@/lib/artifacts/api';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { ago, useAction, useLoad } from '@/lib/ops/util';
 import { Empty, ErrorLine, IconBtn, MenuRow, Sheet, Skeleton, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
 import ArtifactAudio from '@/components/artifacts/ArtifactAudio';
@@ -34,7 +34,7 @@ function Inner() {
   const ops = useOpsStyles();
   const s = useMemo(() => makeStyles(t), [t]);
   const toast = useToast();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const arts = useLoad(() => artifactsApi.list(), [], 30000);
   const [filter, setFilter] = useState('all');
   const [q, setQ] = useState('');
@@ -44,8 +44,10 @@ function Inner() {
   const [annotating, setAnnotating] = useState<Artifact | null>(null);
   const [playing, setPlaying] = useState('');
   const [busy, run] = useAction(toast);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
 
-  const allItems: Artifact[] = arts.data || [];
+  const allItems: Artifact[] = Array.isArray(arts.data) ? arts.data : [];
   const ql = q.trim().toLowerCase();
   const list = allItems.filter((a) => {
     if (filter !== 'all' && kindOf(a) !== filter) return false;
@@ -93,8 +95,15 @@ function Inner() {
       else throw new Error('Nenhum app disponível para abrir este arquivo');
     }
   });
-  const openChat = (a: Artifact) => router.push({ pathname: '/chat', params: { chat: String(a.chatId).slice(4) } } as any);
-  const annotate = (a: Artifact) => { setViewing(null); setTimeout(() => setAnnotating(a), 250); };
+  const openChat = (a: Artifact) => navigateScreen('chat', { chat: String(a.chatId || '').slice(4) });
+  const annotate = (a: Artifact) => {
+    setViewing(null);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setAnnotating(a);
+    }, 300);
+  };
 
   const renderItem = ({ item: a }: { item: Artifact }) => {
     const k = kindOf(a);
@@ -171,6 +180,7 @@ function Inner() {
         ListHeaderComponent={header}
         ListEmptyComponent={arts.data ? <Empty icon="folder-open-outline" tone="muted" title="Nenhum artefato encontrado." /> : undefined}
         ListFooterComponent={list.length > limit ? <SmallBtn block label={`Ver mais (${list.length - limit})`} onPress={() => setLimit((n) => n + PAGE)} /> : undefined}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 64 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"

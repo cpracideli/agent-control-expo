@@ -1,5 +1,5 @@
 // Projetos: agrupam conversas por repositório/pasta com instruções e variáveis de ambiente criptografadas.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '@/constants/theme';
@@ -8,6 +8,7 @@ import { GlassPill, SegmentedControl } from '@/components/ui';
 import { projectsApi } from '@/lib/projects/api';
 import { matchesProjectQuery, projectBranch, projectRepoFullName } from '@/lib/projects/projects';
 import { ops } from '@/lib/ops/bridge';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { ago, useAction, useLoad } from '@/lib/ops/util';
 import { Badge, Empty, ErrorLine, MenuRow, Sheet, SmallBtn, Skeleton, ToastHost, haptic, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import { ProjectDeleteSheet, ProjectDetailSheet, ProjectTile } from '@/components/projects/parts';
@@ -22,6 +23,7 @@ function Inner() {
   const opsStyles = useOpsStyles();
   const toast = useToast();
   const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const params = useLocalSearchParams<{ project?: string; new?: string }>();
   const projectsL = useLoad(() => projectsApi.list(), [], 30000);
   const chatsL = useLoad(() => projectsApi.chats(), [], 30000);
@@ -36,20 +38,39 @@ function Inner() {
   const [deleting, setDeleting] = useState<any>(null);
   const [syncingId, setSyncingId] = useState('');
   const [menuFor, setMenuFor] = useState<any>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  const openAfterClose = useCallback((fn: () => void) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      fn();
+    }, 300);
+  }, []);
 
-  const botsById = useMemo(() => Object.fromEntries((botsL.data || []).map((b: any) => [b.id, b])), [botsL.data]);
-  const all = projectsL.data || [];
+  const botsById = useMemo(() => Object.fromEntries((Array.isArray(botsL.data) ? botsL.data : []).map((b: any) => [b.id, b])), [botsL.data]);
+  const all = useMemo(() => (Array.isArray(projectsL.data) ? projectsL.data : []), [projectsL.data]);
   const detail = detailId ? all.find((p) => p.id === detailId) || null : null;
 
   // Deep links: /projects?project=ID abre o detalhe, /projects?new=1 abre o formulário.
   useEffect(() => {
-    if (params.new) { setForm({ initial: {} }); router.setParams({ new: '' } as any); }
+    if (!params.new) return undefined;
+    const raf = requestAnimationFrame(() => {
+      router.setParams({ new: '' } as any);
+      setForm({ initial: {} });
+    });
+    return () => cancelAnimationFrame(raf);
   }, [params.new]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const id = params.project ? String(params.project) : '';
-    if (!id || !projectsL.data) return;
-    if (projectsL.data.some((p) => p.id === id)) setDetailId(id); else toast('Projeto não encontrado.', 'err');
-    router.setParams({ project: '' } as any);
+    if (!id || !projectsL.data) return undefined;
+    const exists = all.some((p) => p.id === id);
+    const raf = requestAnimationFrame(() => {
+      router.setParams({ project: '' } as any);
+      if (exists) setDetailId(id);
+      else toast('Projeto não encontrado.', 'err');
+    });
+    return () => cancelAnimationFrame(raf);
   }, [params.project, projectsL.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeCount = all.filter((p) => !p.archived).length;
@@ -58,7 +79,11 @@ function Inner() {
 
   const startChat = async (p: any) => {
     const c = await run('chat' + p.id, () => projectsApi.newChat({ projectId: p.id }));
-    if (c?.id) { haptic('medium'); setDetailId(''); router.push({ pathname: '/chat', params: { chat: String(c.id).replace(/^web:/, '') } } as any); }
+    if (c?.id) {
+      haptic('medium');
+      setDetailId('');
+      navigateScreen('chat', { chat: String(c.id).replace(/^web:/, '') });
+    }
   };
   const toggleArchive = async (p: any) => {
     const next = !p.archived;
@@ -195,6 +220,7 @@ function Inner() {
             {tab !== 'archived' ? <SmallBtn variant="primary" icon="add" label="Criar projeto" onPress={() => setForm({ initial: {} })} /> : null}
           </Empty>
         ) : undefined}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 44 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -204,17 +230,18 @@ function Inner() {
       {deleting ? <ProjectDeleteSheet project={deleting} onClose={() => setDeleting(null)} onDeleted={() => { if (detailId === deleting.id) setDetailId(''); projectsL.reload(); }} /> : null}
       {detail ? (
         <ProjectDetailSheet project={detail} chats={chatsL.data} botsById={botsById} onClose={() => setDetailId('')} onNewChat={startChat}
-          onEdit={(p, section) => setForm({ initial: p, section })} onTogglePin={togglePin} onToggleArchive={toggleArchive} onDelete={setDeleting} onSynced={() => projectsL.reload()} />
+          onEdit={(p, section) => openAfterClose(() => setForm({ initial: p, section }))} onTogglePin={togglePin} onToggleArchive={toggleArchive}
+          onDelete={(p) => openAfterClose(() => setDeleting(p))} onSynced={() => projectsL.reload()} />
       ) : null}
       <Sheet visible={Boolean(menuFor)} title={menuFor?.name || ''} onClose={() => setMenuFor(null)}>
         {menuFor ? (
           <>
             <MenuRow icon="chatbubble-ellipses-outline" label="Nova conversa neste projeto" onPress={() => { const p = menuFor; setMenuFor(null); startChat(p); }} />
             {projectRepoFullName(menuFor) ? <MenuRow icon="refresh" label="Sincronizar / Pull" onPress={() => { const p = menuFor; setMenuFor(null); quickSync(p); }} /> : null}
-            <MenuRow icon="create-outline" label="Editar" onPress={() => { const p = menuFor; setMenuFor(null); setForm({ initial: p }); }} />
+            <MenuRow icon="create-outline" label="Editar" onPress={() => { const p = menuFor; setMenuFor(null); openAfterClose(() => setForm({ initial: p })); }} />
             <MenuRow icon="pin-outline" label={menuFor.pinned ? 'Desafixar' : 'Fixar'} onPress={() => { const p = menuFor; setMenuFor(null); togglePin(p); }} />
             <MenuRow icon={menuFor.archived ? 'arrow-undo-outline' : 'archive-outline'} label={menuFor.archived ? 'Restaurar' : 'Arquivar'} onPress={() => { const p = menuFor; setMenuFor(null); toggleArchive(p); }} />
-            <MenuRow icon="trash-outline" danger label="Excluir" onPress={() => { const p = menuFor; setMenuFor(null); setDeleting(p); }} />
+            <MenuRow icon="trash-outline" danger label="Excluir" onPress={() => { const p = menuFor; setMenuFor(null); openAfterClose(() => setDeleting(p)); }} />
           </>
         ) : null}
       </Sheet>

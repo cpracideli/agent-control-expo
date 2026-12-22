@@ -104,10 +104,17 @@ export function NewWorkflowSheet({ chats, bots, onClose, onCreated }: { chats: a
       <Input style={{ fontFamily: mono }} value={cron} onChangeText={setCron} autoCapitalize="none" placeholder="0 8 * * *" />
       <View style={kitStyles.row}>
         <Text style={{ color: t.text, fontWeight: '700', flex: 1, fontSize: 13 }}>Etapas (use {'{{trigger}}'} e {'{{steps.s1}}'})</Text>
-        <SmallBtn icon="add" label="Adicionar etapa" onPress={() => setSteps([...steps, { id: 's' + (steps.length + 1), name: 'Etapa ' + (steps.length + 1), type: 'bot', bot: 'default', prompt: '' }])} />
+        <SmallBtn
+          icon="add"
+          label="Adicionar etapa"
+          onPress={() => {
+            const n = nextStepNum(steps);
+            setSteps([...steps, { id: 's' + n, name: 'Etapa ' + n, type: 'bot', bot: 'default', prompt: '' }]);
+          }}
+        />
       </View>
       {steps.map((st, i) => (
-        <Card key={i} style={{ padding: 14, gap: 10 }}>
+        <Card key={st.id} style={{ padding: 14, gap: 10 }}>
           <StepFields step={st} bots={bots} onPatch={(p) => patch(i, p)} />
           {steps.length > 1 ? <SmallBtn variant="danger" icon="trash-outline" label="Remover etapa" onPress={() => setSteps(steps.filter((_, j) => j !== i))} /> : null}
         </Card>

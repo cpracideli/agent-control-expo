@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { router } from 'expo-router';
 import type { SFSymbol } from 'sf-symbols-typescript';
 import {
   GroupedList,
@@ -10,9 +9,11 @@ import {
   SegmentedControl,
 } from '@/components/ui';
 import { GlassSurface, NativeIcon, haptic, type IoniconsName } from '@/components/glass';
+import { confirmAsk } from '@/components/ops/kit';
 import { SCREENS } from '@/lib/screens';
 import { useAuth } from '@/lib/auth';
 import { DOCK_BY_ID, useDock } from '@/lib/dock';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { DockSettingsSheet } from '@/components/DockSettingsSheet';
 import { useTheme, type ThemeContextValue, type ThemeMode } from '@/constants/theme';
 
@@ -26,7 +27,34 @@ type ModuleMeta = {
   color: (t: ThemeContextValue) => string;
 };
 
+const PRIMARY_SCREENS = [
+  { id: 'chat', title: 'Chat', icon: 'chatbubble-outline', group: 'Operação' },
+  { id: 'hoje', title: 'Hoje', icon: 'sunny-outline', group: 'Operação' },
+  { id: 'board', title: 'Board', icon: 'checkbox-outline', group: 'Operação' },
+] as const;
+
 const MODULE_META: Record<string, ModuleMeta> = {
+  chat: {
+    section: 'Operação',
+    subtitle: 'Conversas ao vivo com os agentes',
+    sf: 'bubble.left.and.bubble.right.fill',
+    fallback: 'chatbubble-outline',
+    color: (t) => t.accent,
+  },
+  hoje: {
+    section: 'Operação',
+    subtitle: 'Briefing diário, pendências e execuções',
+    sf: 'sun.max.fill',
+    fallback: 'sunny-outline',
+    color: (t) => t.warn,
+  },
+  board: {
+    section: 'Operação',
+    subtitle: 'Quadro Kanban e objetivos contínuos',
+    sf: 'checklist',
+    fallback: 'checkbox-outline',
+    color: (t) => t.ok,
+  },
   inbox: {
     section: 'Operação',
     subtitle: 'Rascunhos e aprovações em 1 toque',
@@ -194,9 +222,11 @@ function hostFromUrl(raw: string): string {
 export default function MoreScreen() {
   const { logout, baseUrl, user } = useAuth();
   const { dock } = useDock();
+  const navigateScreen = useNavigateScreen();
   const t = useTheme();
   const [query, setQuery] = useState('');
   const [dockOpen, setDockOpen] = useState(false);
+  const [failedPic, setFailedPic] = useState('');
 
   const dockSummary = useMemo(
     () => dock.map((id) => DOCK_BY_ID[id]?.shortTitle || id).join(' · '),
@@ -205,14 +235,16 @@ export default function MoreScreen() {
 
   const grouped = useMemo(() => {
     const q = normalizeSearch(query.trim());
-    const map: Record<SectionKey, typeof SCREENS> = {
+    type Item = { id: string; title: string; icon: string; group: string };
+    const map: Record<SectionKey, Item[]> = {
       Operação: [],
       'Agentes & Automação': [],
       Conhecimento: [],
       Sistema: [],
     };
 
-    for (const sc of SCREENS) {
+    const allModules: Item[] = [...PRIMARY_SCREENS, ...SCREENS];
+    for (const sc of allModules) {
       const meta = MODULE_META[sc.id];
       const section: SectionKey = meta?.section ?? 'Sistema';
       const subtitle = meta?.subtitle ?? sc.group;
@@ -232,6 +264,13 @@ export default function MoreScreen() {
   const displayName = user?.name || user?.email?.split('@')[0] || 'Sessão ativa';
   const displaySub = user?.email || hostFromUrl(baseUrl);
   const initial = displayName.trim().charAt(0).toUpperCase() || 'A';
+  const showPicture = Boolean(user?.picture && failedPic !== user.picture);
+
+  const handleLogout = async () => {
+    if (await confirmAsk('Sair da conta?', 'Você precisará entrar novamente neste aparelho.', 'Sair')) {
+      await logout();
+    }
+  };
 
   return (
     <Screen contentContainerStyle={s.content}>
@@ -285,8 +324,12 @@ export default function MoreScreen() {
         <>
           <GroupedList noIcon>
             <View style={s.profileRow}>
-              {user?.picture ? (
-                <Image source={{ uri: user.picture }} style={s.avatarImg} />
+              {showPicture && user?.picture ? (
+                <Image
+                  source={{ uri: user.picture }}
+                  style={s.avatarImg}
+                  onError={() => setFailedPic(user.picture || '')}
+                />
               ) : (
                 <View style={[s.avatarFallback, { backgroundColor: t.accent }]}>
                   <Text style={s.avatarInitial}>{initial}</Text>
@@ -382,7 +425,7 @@ export default function MoreScreen() {
                     title={item.title}
                     subtitle={meta?.subtitle ?? item.group}
                     icon={{ sf, fallback, color }}
-                    onPress={() => router.push(('/' + item.id) as any)}
+                    onPress={() => navigateScreen(item.id)}
                   />
                 );
               })}
@@ -416,7 +459,7 @@ export default function MoreScreen() {
               }}
               destructive
               chevron={false}
-              onPress={logout}
+              onPress={handleLogout}
             />
           </GroupedList>
         </View>

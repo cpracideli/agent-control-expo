@@ -17,7 +17,8 @@ export default function ChatOverrides({ providers }: { providers: any }) {
   const chats = useLoad(() => provApi.chats(), []);
   const [, run] = useAction(toast);
   const [more, setMore] = React.useState(false);
-  const wa = (chats.data || []).filter((c: any) => c.kind === 'whatsapp');
+  const wa = (Array.isArray(chats.data) ? chats.data : []).filter((c: any) => c.kind === 'whatsapp');
+  const provList = Array.isArray(providers?.providers) ? providers.providers : [];
   const vis = more ? wa : wa.slice(0, 20);
   const change = (id: string, b: any) =>
     run(id, () => provApi.patchChat(id, b), 'Atualizado').then((res) => {
@@ -34,10 +35,13 @@ export default function ChatOverrides({ providers }: { providers: any }) {
       {vis.map((c: any) => {
         const agy = c.provider === 'antigravity';
         const ds = c.provider === 'deepseek';
-        const prov = providers.providers.find((p: any) => p.id === c.provider) || providers.providers[0];
+        const prov = provList.find((p: any) => p.id === c.provider) || provList[0];
+        const provModels = Array.isArray(prov?.models) ? prov.models : [];
         const efforts: string[] = agy
-          ? prov?.models.find((m: any) => m.id === c.agyModel)?.efforts || []
-          : prov?.efforts || [];
+          ? provModels.find((m: any) => m.id === c.agyModel)?.efforts || []
+          : Array.isArray(prov?.efforts)
+            ? prov.efforts
+            : [];
         const sessId = agy ? c.agySession : ds ? c.dsSession || c.session : c.session;
         const curModel = agy ? c.agyModel : ds ? c.dsModel || c.model : c.model;
         return (
@@ -63,8 +67,8 @@ export default function ChatOverrides({ providers }: { providers: any }) {
               value={c.providerSet ? c.provider : ''}
               onChange={(v) => change(c.id, { provider: v })}
               options={[
-                { value: '', label: `padrão (${providers.defaultProvider})` },
-                ...providers.providers.map((p: any) => ({ value: p.id, label: p.name })),
+                { value: '', label: `padrão (${providers?.defaultProvider || 'claude'})` },
+                ...provList.map((p: any) => ({ value: p.id, label: p.name })),
               ]}
             />
             <Select
@@ -73,7 +77,7 @@ export default function ChatOverrides({ providers }: { providers: any }) {
               onChange={(v) => change(c.id, agy ? { agyModel: v, agyEffort: '' } : ds ? { model: v, dsModel: v } : { model: v })}
               options={[
                 { value: '', label: 'modelo padrão' },
-                ...(prov?.models || []).map((m: any) => ({ value: m.id, label: m.label })),
+                ...provModels.map((m: any) => ({ value: m.id, label: m.label })),
               ]}
             />
             <Select

@@ -1,7 +1,20 @@
 // Páginas e Mini-Apps: lista com busca/filtros, prévia ao vivo (WebView + window.PageData), criar/editar, modelos,
 // histórico de versões, dados persistentes, link público (copiar/compartilhar) e remoção. Deep link: /dashboards?id=ID.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Linking, Modal, Pressable, RefreshControl, Share, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as RN from 'react-native';
+import {
+  FlatList,
+  Linking,
+  Modal,
+  Pressable,
+  RefreshControl,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,13 +23,13 @@ import Animated, {
   Extrapolation,
   cancelAnimation,
   interpolate,
-  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme, type ThemeColors } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { Card, SegmentedControl } from '@/components/ui';
@@ -58,7 +71,7 @@ function Inner() {
   const toast = useToast();
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string }>();
-  const pages = useLoad(() => pagesApi.list(), [], 20000);
+  const pages = useLoad(() => pagesApi.list(), [], 60000);
   const bots = useLoad(() => botsApi.bots(), []);
   const [busy, run] = useAction(toast);
   const [q, setQ] = useState('');
@@ -73,23 +86,74 @@ function Inner() {
   const [gallery, setGallery] = useState(false);
   const [rev, setRev] = useState(0);
 
-  const all: PageItem[] = Array.isArray(pages.data) ? pages.data : [];
+  const transitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deepLinkRetriedRef = useRef<string>('');
+  const deepLinkReloadingRef = useRef<boolean>(false);
+
+  useEffect(
+    () => () => {
+      if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+    },
+    [],
+  );
+
+  // Garante fechamento de um Modal/Sheet antes de abrir o próximo (evita colisão no iOS).
+  const openAfterClose = useCallback((fn: () => void, delay = 320) => {
+    if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+    transitionTimerRef.current = setTimeout(() => {
+      transitionTimerRef.current = null;
+      fn();
+    }, delay);
+  }, []);
+
+  const all: PageItem[] = useMemo(() => (Array.isArray(pages.data) ? pages.data : []), [pages.data]);
   const list = filterPages(all, flt, q);
   const openPage = all.find((p) => p.id === openId) || null;
   const menuPage = all.find((p) => p.id === menuId) || null;
   const fullPage = all.find((p) => p.id === fullId) || null;
-  const botList = bots.data || [];
-  const reload = () => pages.reload();
+  const botList = Array.isArray(bots.data) ? bots.data : [];
+  const reload = useCallback(() => pages.reload(), [pages]);
 
-  // Deep link: /dashboards?id=ID abre a Página direto na prévia.
+  // Deep link: /dashboards?id=ID (ou /m/dashboards?id=ID) abre a Página direto na prévia.
   useEffect(() => {
     const id = params.id ? String(params.id) : '';
-    if (!id || !pages.data) return;
-    const found = pages.data.find((p) => p.id === id);
-    if (found) { setQ(''); setFlt('all'); setOpenId(found.id); }
-    else toast('Página não encontrada (pode ter sido apagada).', 'err');
+    if (!id) {
+      deepLinkRetriedRef.current = '';
+      deepLinkReloadingRef.current = false;
+      return;
+    }
+    if (pages.data === null || pages.data === undefined) return;
+    const found = all.find((p) => p.id === id);
+    if (found) {
+      deepLinkRetriedRef.current = '';
+      deepLinkReloadingRef.current = false;
+      const openFound = () => {
+        router.setParams({ id: '' } as any);
+        setQ('');
+        setFlt('all');
+        setOpenId(found.id);
+      };
+      const im = (RN as any).InteractionManager;
+      if (im && typeof im.runAfterInteractions === 'function') {
+        const handle = im.runAfterInteractions(openFound);
+        return () => handle?.cancel?.();
+      }
+      openAfterClose(openFound, 320);
+      return undefined;
+    }
+    // Se não estava no cache inicial (ex.: briefing recém-gerado), tenta um reload antes de avisar.
+    if (deepLinkRetriedRef.current !== id) {
+      deepLinkRetriedRef.current = id;
+      deepLinkReloadingRef.current = true;
+      void pages.reload().finally(() => {
+        deepLinkReloadingRef.current = false;
+      });
+      return;
+    }
+    if (deepLinkReloadingRef.current || pages.loading) return;
+    toast('Página não encontrada (pode ter sido apagada).', 'err');
     router.setParams({ id: '' } as any);
-  }, [params.id, pages.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [params.id, pages.data, pages.loading, all, pages, router, toast, openAfterClose]);
 
   const copyLink = async (p: PageItem) => { await Clipboard.setStringAsync(publicUrlOf(p)); haptic('select'); toast('Copiado'); };
   const shareLink = (p: PageItem) => Share.share({ message: publicUrlOf(p), title: p.title }).catch(() => {});
@@ -108,28 +172,19 @@ function Inner() {
     [all.length],
   );
 
-  // Mesmo conjunto de ações do web (barra da prévia + menu de contexto).
-  const actions = (p: PageItem, close: () => void) => {
-    const pub = publicUrlOf(p);
-    const later = (fn: () => void) => () => { close(); setTimeout(fn, 250); };
-    return (
-      <View style={{ gap: 6 }}>
-        {pub ? (
-          <>
-            <MenuRow icon="copy-outline" label="Copiar link público" sub={pub} onPress={() => copyLink(p)} />
-            <MenuRow icon="share-outline" label="Compartilhar link" onPress={() => shareLink(p)} />
-            <MenuRow icon="open-outline" label="Abrir no navegador" onPress={() => openBrowser(p)} />
-          </>
-        ) : null}
-        <MenuRow icon="expand-outline" label="Tela cheia" onPress={later(() => setFullId(p.id))} />
-        <MenuRow icon="server-outline" label="Dados" sub="Estado JSON do Mini-App (window.PageData)" onPress={later(() => setDataOf(p))} />
-        <MenuRow icon="code-slash-outline" label="Editar" onPress={later(() => setForm(p))} />
-        <MenuRow icon={p.public ? 'lock-closed-outline' : 'globe-outline'} label={p.public ? 'Tornar privada' : 'Publicar'}
-          sub={p.public ? undefined : 'Gera uma URL com token que pode ser aberta sem login'} disabled={busy === 'pub' + p.id} onPress={() => togglePublic(p)} />
-        <MenuRow icon="time-outline" label="Histórico" disabled={!p.history?.length && !p.revisions} onPress={later(() => setHistory(p))} />
-        <MenuRow danger icon="trash-outline" label="Remover" disabled={busy === 'd' + p.id} onPress={() => remove(p)} />
-      </View>
-    );
+  // Ações de página (barra da prévia + menu de contexto).
+  const pageActionProps = {
+    busy,
+    onCopy: copyLink,
+    onShare: shareLink,
+    onOpenBrowser: openBrowser,
+    onTogglePublic: togglePublic,
+    onRemove: remove,
+    onAfterClose: openAfterClose,
+    onFull: (id: string) => setFullId(id),
+    onData: (p: PageItem) => setDataOf(p),
+    onEdit: (p: PageItem) => setForm(p),
+    onHistory: (p: PageItem) => setHistory(p),
   };
 
   const renderItem = ({ item: p }: { item: PageItem }) => (
@@ -198,6 +253,7 @@ function Inner() {
         renderItem={renderItem}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 64 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -206,9 +262,9 @@ function Inner() {
 
       {/* Criar: página em branco, Mini-App ou modelo */}
       <Sheet visible={addOpen} title="Nova página" onClose={() => setAddOpen(false)}>
-        <MenuRow icon="add-circle-outline" label="Nova página" sub="HTML livre (começa com um painel de exemplo)" onPress={() => { setAddOpen(false); setTimeout(() => setForm({}), 250); }} />
-        <MenuRow icon="sparkles-outline" label="Novo Mini-App" sub="Lista interativa com estado persistente via window.PageData" onPress={() => { setAddOpen(false); setTimeout(newMini, 250); }} />
-        <MenuRow icon="albums-outline" label="Modelos" sub="Viagem, Finanças, Briefing" onPress={() => { setAddOpen(false); setTimeout(() => setGallery(true), 250); }} />
+        <MenuRow icon="add-circle-outline" label="Nova página" sub="HTML livre (começa com um painel de exemplo)" onPress={() => { setAddOpen(false); openAfterClose(() => setForm({})); }} />
+        <MenuRow icon="sparkles-outline" label="Novo Mini-App" sub="Lista interativa com estado persistente via window.PageData" onPress={() => { setAddOpen(false); openAfterClose(newMini); }} />
+        <MenuRow icon="albums-outline" label="Modelos" sub="Viagem, Finanças, Briefing" onPress={() => { setAddOpen(false); openAfterClose(() => setGallery(true)); }} />
       </Sheet>
 
       {/* Menu de contexto (toque longo ou ⋯) */}
@@ -216,20 +272,35 @@ function Inner() {
         {menuPage ? (
           <>
             <Text style={ops.muted}>{metaOf(menuPage, true)}</Text>
-            <MenuRow icon="eye-outline" label="Abrir prévia" onPress={() => { setMenuId(''); setTimeout(() => setOpenId(menuPage.id), 250); }} />
-            {actions(menuPage, () => setMenuId(''))}
+            <MenuRow icon="eye-outline" label="Abrir prévia" onPress={() => { const id = menuPage.id; setMenuId(''); openAfterClose(() => setOpenId(id)); }} />
+            <PageActions page={menuPage} close={() => setMenuId('')} {...pageActionProps} />
           </>
         ) : null}
       </Sheet>
 
       {/* Prévia rápida */}
-      <Sheet visible={Boolean(openPage) && !fullId} full title={openPage?.title} onClose={() => setOpenId('')}
+      <Sheet
+        visible={Boolean(openPage)}
+        full
+        disableBodySwipe
+        title={openPage?.title}
+        onClose={() => setOpenId('')}
         right={openPage ? (
           <View style={kitStyles.row}>
             <IconBtn icon="refresh" sf="arrow.clockwise" label="Recarregar prévia" onPress={() => setRev((n) => n + 1)} />
-            <IconBtn icon="expand-outline" sf="arrow.up.left.and.arrow.down.right" label="Tela cheia" onPress={() => setFullId(openPage.id)} />
+            <IconBtn
+              icon="expand-outline"
+              sf="arrow.up.left.and.arrow.down.right"
+              label="Tela cheia"
+              onPress={() => {
+                const id = openPage.id;
+                setOpenId('');
+                openAfterClose(() => setFullId(id));
+              }}
+            />
           </View>
-        ) : null}>
+        ) : null}
+      >
         {openPage ? (
           <>
             <Text style={ops.muted}>{metaOf(openPage, true)}</Text>
@@ -239,18 +310,94 @@ function Inner() {
               <View style={[base.liveDot, { backgroundColor: t.ok }]} /><Text style={{ color: t.ok, fontSize: 12, fontWeight: '700' }}>Prévia ao vivo</Text>
             </View>
             <PagePreview page={openPage} rev={rev} onData={reload} style={{ height: 440, flex: 0 }} />
-            {actions(openPage, () => setOpenId(''))}
+            <PageActions page={openPage} close={() => setOpenId('')} {...pageActionProps} />
           </>
         ) : null}
       </Sheet>
 
-      <FullPreview page={fullPage} rev={rev} onReload={() => setRev((n) => n + 1)} onData={reload} onClose={() => setFullId('')}
-        onCopy={fullPage && publicUrlOf(fullPage) ? () => copyLink(fullPage) : undefined} />
+      <FullPreview
+        page={fullPage}
+        rev={rev}
+        onReload={() => setRev((n) => n + 1)}
+        onData={reload}
+        onClose={() => setFullId('')}
+        onCopy={fullPage && publicUrlOf(fullPage) ? () => copyLink(fullPage) : undefined}
+      />
 
-      {form ? <PageForm initial={form} bots={botList} onClose={() => setForm(null)} onSaved={(r) => { bump(); if (r?.id) setOpenId(r.id); }} /> : null}
+      {form ? (
+        <PageForm
+          initial={form}
+          bots={botList}
+          onClose={() => setForm(null)}
+          onSaved={(r) => {
+            bump();
+            if (r?.id) openAfterClose(() => setOpenId(r.id));
+          }}
+        />
+      ) : null}
       {gallery ? <TemplateGallery bots={botList} onClose={() => setGallery(false)} onCreated={reload} /> : null}
       {history ? <PageHistorySheet page={history} onClose={() => setHistory(null)} onRestored={bump} /> : null}
       {dataOf ? <PageDataSheet page={dataOf} onClose={() => setDataOf(null)} onSaved={bump} /> : null}
+    </View>
+  );
+}
+
+// Mesmo conjunto de ações do web (barra da prévia + menu de contexto).
+function PageActions({
+  page: p,
+  close,
+  busy,
+  onCopy,
+  onShare,
+  onOpenBrowser,
+  onTogglePublic,
+  onRemove,
+  onAfterClose,
+  onFull,
+  onData,
+  onEdit,
+  onHistory,
+}: {
+  page: PageItem;
+  close: () => void;
+  busy: string;
+  onCopy: (p: PageItem) => void;
+  onShare: (p: PageItem) => void;
+  onOpenBrowser: (p: PageItem) => void;
+  onTogglePublic: (p: PageItem) => void;
+  onRemove: (p: PageItem) => void;
+  onAfterClose: (fn: () => void) => void;
+  onFull: (id: string) => void;
+  onData: (p: PageItem) => void;
+  onEdit: (p: PageItem) => void;
+  onHistory: (p: PageItem) => void;
+}) {
+  const pub = publicUrlOf(p);
+  const later = (fn: () => void) => () => {
+    close();
+    onAfterClose(fn);
+  };
+  return (
+    <View style={{ gap: 6 }}>
+      {pub ? (
+        <>
+          <MenuRow icon="copy-outline" label="Copiar link público" sub={pub} onPress={() => onCopy(p)} />
+          <MenuRow icon="share-outline" label="Compartilhar link" onPress={() => onShare(p)} />
+          <MenuRow icon="open-outline" label="Abrir no navegador" onPress={() => onOpenBrowser(p)} />
+        </>
+      ) : null}
+      <MenuRow icon="expand-outline" label="Tela cheia" onPress={later(() => onFull(p.id))} />
+      <MenuRow icon="server-outline" label="Dados" sub="Estado JSON do Mini-App (window.PageData)" onPress={later(() => onData(p))} />
+      <MenuRow icon="code-slash-outline" label="Editar" onPress={later(() => onEdit(p))} />
+      <MenuRow
+        icon={p.public ? 'lock-closed-outline' : 'globe-outline'}
+        label={p.public ? 'Tornar privada' : 'Publicar'}
+        sub={p.public ? undefined : 'Gera uma URL com token que pode ser aberta sem login'}
+        disabled={busy === 'pub' + p.id}
+        onPress={() => onTogglePublic(p)}
+      />
+      <MenuRow icon="time-outline" label="Histórico" disabled={!p.history?.length && !p.revisions} onPress={later(() => onHistory(p))} />
+      <MenuRow danger icon="trash-outline" label="Remover" disabled={busy === 'd' + p.id} onPress={() => onRemove(p)} />
     </View>
   );
 }
@@ -262,7 +409,8 @@ function FullPreview({ page, rev, onReload, onData, onClose, onCopy }: { page: P
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
-  const translateY = useSharedValue(0);
+  const offscreenY = Math.max(height, 640);
+  const translateY = useSharedValue(offscreenY);
   const startY = useSharedValue(0);
   const closing = useSharedValue(false);
   const didEnd = useSharedValue(false);
@@ -270,15 +418,39 @@ function FullPreview({ page, rev, onReload, onData, onClose, onCopy }: { page: P
   useEffect(() => {
     if (!page) return;
     cancelAnimation(translateY);
-    translateY.value = 0;
-    closing.value = false;
-    didEnd.value = false;
-  }, [page, closing, didEnd, translateY]);
+    closing.set(false);
+    didEnd.set(false);
+    translateY.set(reducedMotion ? 24 : offscreenY);
+    translateY.set(
+      reducedMotion
+        ? withTiming(0, { duration: 150 })
+        : withSpring(0, { damping: 28, stiffness: 320, mass: 0.85 }),
+    );
+  }, [page, closing, didEnd, offscreenY, reducedMotion, translateY]);
+
+  const finishClose = useCallback(() => {
+    onClose();
+  }, [onClose]);
 
   const dismissWithHaptic = useCallback(() => {
     glassHaptic.light();
     onClose();
   }, [onClose]);
+
+  const requestClose = useCallback(() => {
+    if (closing.get()) return;
+    closing.set(true);
+    glassHaptic.light();
+    translateY.set(
+      withTiming(
+        offscreenY,
+        { duration: reducedMotion ? 120 : 190 },
+        (finished) => {
+          if (finished) scheduleOnRN(finishClose);
+        },
+      ),
+    );
+  }, [closing, finishClose, offscreenY, reducedMotion, translateY]);
 
   const headerSwipe = useMemo(
     () =>
@@ -287,72 +459,83 @@ function FullPreview({ page, rev, onReload, onData, onClose, onCopy }: { page: P
         .failOffsetX([-24, 24])
         .onBegin(() => {
           cancelAnimation(translateY);
-          closing.value = false;
-          didEnd.value = false;
-          startY.value = translateY.value;
+          closing.set(false);
+          didEnd.set(false);
+          startY.set(translateY.get());
         })
         .onUpdate((e) => {
-          const next = startY.value + e.translationY;
-          translateY.value = next >= 0 ? next : next * 0.14;
+          const next = startY.get() + e.translationY;
+          translateY.set(next >= 0 ? next : next * 0.14);
         })
         .onEnd((e) => {
-          didEnd.value = true;
-          if (translateY.value > 100 || e.velocityY > 600) {
-            closing.value = true;
-            const target = Math.max(height, 640);
-            translateY.value = reducedMotion
-              ? withTiming(target, { duration: 130 }, (finished) => {
-                  if (finished) runOnJS(dismissWithHaptic)();
-                })
-              : withSpring(
-                  target,
-                  {
-                    velocity: Math.max(e.velocityY, 600),
-                    damping: 30,
-                    stiffness: 320,
-                    mass: 0.75,
-                    overshootClamping: true,
-                  },
-                  (finished) => {
-                    if (finished) runOnJS(dismissWithHaptic)();
-                  },
-                );
+          didEnd.set(true);
+          if (translateY.get() > 100 || e.velocityY > 600) {
+            closing.set(true);
+            translateY.set(
+              reducedMotion
+                ? withTiming(offscreenY, { duration: 130 }, (finished) => {
+                    if (finished) scheduleOnRN(dismissWithHaptic);
+                  })
+                : withSpring(
+                    offscreenY,
+                    {
+                      velocity: Math.max(e.velocityY, 600),
+                      damping: 30,
+                      stiffness: 320,
+                      mass: 0.75,
+                      overshootClamping: true,
+                    },
+                    (finished) => {
+                      if (finished) scheduleOnRN(dismissWithHaptic);
+                    },
+                  ),
+            );
           } else {
-            translateY.value = reducedMotion
-              ? withTiming(0, { duration: 130 })
-              : withSpring(0, { velocity: e.velocityY, damping: 24, stiffness: 320, mass: 0.85 });
+            translateY.set(
+              reducedMotion
+                ? withTiming(0, { duration: 130 })
+                : withSpring(0, { velocity: e.velocityY, damping: 24, stiffness: 320, mass: 0.85 }),
+            );
           }
         })
         .onFinalize(() => {
-          if (!didEnd.value && !closing.value && translateY.value !== 0) {
-            translateY.value = reducedMotion
-              ? withTiming(0, { duration: 130 })
-              : withSpring(0, { damping: 24, stiffness: 320, mass: 0.85 });
+          if (!didEnd.get() && !closing.get() && translateY.get() !== 0) {
+            translateY.set(
+              reducedMotion
+                ? withTiming(0, { duration: 130 })
+                : withSpring(0, { damping: 24, stiffness: 320, mass: 0.85 }),
+            );
           }
         }),
-    [closing, didEnd, dismissWithHaptic, height, reducedMotion, startY, translateY],
+    [closing, didEnd, dismissWithHaptic, offscreenY, reducedMotion, startY, translateY],
   );
 
-  const modalAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
-    opacity: interpolate(translateY.value, [0, 420], [1, 0.35], Extrapolation.CLAMP),
+  const scrimAnimStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(translateY.get(), [0, 420], [1, 0], Extrapolation.CLAMP),
   }));
 
+  const modalAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.get() }],
+  }));
+
+  if (!page) return null;
+
   return (
-    <Modal visible={Boolean(page)} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen" statusBarTranslucent>
-      <GestureHandlerRootView style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }}>
+    <Modal visible transparent animationType="none" onRequestClose={requestClose} statusBarTranslucent>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.45)' }, scrimAnimStyle]} />
         <Animated.View style={[{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }, modalAnimStyle]}>
           <GestureDetector gesture={headerSwipe}>
             <View collapsable={false} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
               <GlassSurface style={s.fullHead}>
-                <IconBtn icon="close" sf="xmark" label="Fechar" onPress={onClose} />
-                <Text style={{ color: t.text, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>{page?.title}</Text>
+                <IconBtn icon="close" sf="xmark" label="Fechar" onPress={requestClose} />
+                <Text style={{ color: t.text, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>{page.title}</Text>
                 {onCopy ? <IconBtn icon="link-outline" sf="link" label="Copiar link público" onPress={onCopy} /> : null}
                 <IconBtn icon="refresh" sf="arrow.clockwise" label="Recarregar prévia" onPress={onReload} />
               </GlassSurface>
             </View>
           </GestureDetector>
-          {page ? <PagePreview page={page} rev={rev} onData={onData} style={{ borderRadius: 0, borderWidth: 0 }} /> : null}
+          <PagePreview page={page} rev={rev} onData={onData} style={{ borderRadius: 0, borderWidth: 0 }} />
         </Animated.View>
       </GestureHandlerRootView>
     </Modal>

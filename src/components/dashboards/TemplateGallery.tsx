@@ -1,6 +1,6 @@
 // Galeria de modelos de Página: prévia clara/escura, "usar este modelo" e "pedir ajuste ao bot".
 import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { useTheme } from '@/constants/theme';
 import { SegmentedControl } from '@/components/ui';
@@ -38,7 +38,7 @@ export default function TemplateGallery({ bots, onClose, onCreated }: { bots: an
   };
 
   return (
-    <Sheet visible full title="Galeria de modelos" onClose={onClose}>
+    <Sheet visible full disableBodySwipe title="Galeria de modelos" onClose={onClose}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
         {TEMPLATES.map((tpl) => <Chip key={tpl.id} icon={tpl.icon} label={tpl.name} on={tpl.id === sel.id} onPress={() => setSel(tpl)} />)}
       </ScrollView>
@@ -52,7 +52,17 @@ export default function TemplateGallery({ bots, onClose, onCreated }: { bots: an
         ]}
       />
       <View style={{ height: 380, borderRadius: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: t.border }}>
-        <WebView key={sel.id + tm} source={{ html: doc }} originWhitelist={['*']} javaScriptEnabled style={{ flex: 1 }} />
+        {Platform.OS === 'web' ? (
+          React.createElement('iframe', {
+            key: sel.id + tm,
+            title: sel.name,
+            srcDoc: doc,
+            sandbox: 'allow-scripts allow-forms',
+            style: { width: '100%', height: '100%', border: 0, display: 'block', background: '#ffffff' },
+          })
+        ) : (
+          <WebView key={sel.id + tm} source={{ html: doc }} originWhitelist={['*']} javaScriptEnabled nestedScrollEnabled style={{ flex: 1 }} />
+        )}
       </View>
       <SmallBtn
         block

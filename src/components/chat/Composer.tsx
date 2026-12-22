@@ -13,6 +13,7 @@ import {
   Text,
   TextInput,
   View,
+  type GestureResponderHandlers,
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
@@ -129,59 +130,69 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
 
   const pickImages = async () => {
     setAttachOpen(false);
-    const r = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images', 'videos'],
-      allowsMultipleSelection: true,
-      quality: 0.85,
-      selectionLimit: 10,
-    });
-    if (!r.canceled) {
-      addAssets(
-        r.assets.map((a) => ({
-          uri: a.uri,
-          name: a.fileName,
-          mimeType: a.mimeType || (a.type === 'video' ? 'video/mp4' : 'image/jpeg'),
-          size: a.fileSize,
-        })),
-      );
+    try {
+      const r = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        allowsMultipleSelection: true,
+        quality: 0.85,
+        selectionLimit: 10,
+      });
+      if (!r.canceled) {
+        addAssets(
+          r.assets.map((a) => ({
+            uri: a.uri,
+            name: a.fileName,
+            mimeType: a.mimeType || (a.type === 'video' ? 'video/mp4' : 'image/jpeg'),
+            size: a.fileSize,
+          })),
+        );
+      }
+    } catch (e: any) {
+      toast(e?.message || 'Não foi possível abrir a galeria', 'err');
     }
   };
 
   const takePhoto = async () => {
     setAttachOpen(false);
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      toast('Permita o acesso à câmera nas configurações', 'err');
-      return;
-    }
-    const r = await ImagePicker.launchCameraAsync({ mediaTypes: ['images', 'videos'], quality: 0.85 });
-    if (!r.canceled) {
-      addAssets(
-        r.assets.map((a) => ({
-          uri: a.uri,
-          name: a.fileName || 'foto-' + Date.now() + (a.type === 'video' ? '.mp4' : '.jpg'),
-          mimeType: a.mimeType || (a.type === 'video' ? 'video/mp4' : 'image/jpeg'),
-          size: a.fileSize,
-        })),
-      );
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        toast('Permita o acesso à câmera nas configurações', 'err');
+        return;
+      }
+      const r = await ImagePicker.launchCameraAsync({ mediaTypes: ['images', 'videos'], quality: 0.85 });
+      if (!r.canceled) {
+        addAssets(
+          r.assets.map((a) => ({
+            uri: a.uri,
+            name: a.fileName || 'foto-' + Date.now() + (a.type === 'video' ? '.mp4' : '.jpg'),
+            mimeType: a.mimeType || (a.type === 'video' ? 'video/mp4' : 'image/jpeg'),
+            size: a.fileSize,
+          })),
+        );
+      }
+    } catch (e: any) {
+      toast(e?.message || 'Não foi possível abrir a câmera', 'err');
     }
   };
 
   const pickDocs = async () => {
     setAttachOpen(false);
-    const r = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
-    if (!r.canceled) {
-      addAssets(r.assets.map((a) => ({ uri: a.uri, name: a.name, mimeType: a.mimeType, size: a.size })));
+    try {
+      const r = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+      if (!r.canceled) {
+        addAssets(r.assets.map((a) => ({ uri: a.uri, name: a.name, mimeType: a.mimeType, size: a.size })));
+      }
+    } catch (e: any) {
+      toast(e?.message || 'Não foi possível selecionar o arquivo', 'err');
     }
   };
 
   // ---------- gravação ----------
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const recState = useAudioRecorderState(recorder, 250);
   const [rec, setRec] = useState<null | { locked: boolean; started: number }>(null);
-  const holdX = useRef(new Animated.Value(0)).current;
+  const [holdX] = useState(() => new Animated.Value(0));
   const recRef = useRef(rec);
-  recRef.current = rec;
   const startedAt = useRef(0);
   const ready = useRef(false);
   const ended = useRef<null | 'send' | 'cancel' | 'lock'>(null);
@@ -190,18 +201,27 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     stopAudio();
     ready.current = false;
     ended.current = null;
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) {
-      toast('Microfone negado: permita nas configurações', 'err');
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        toast('Microfone negado: permita nas configurações', 'err');
+        setRec(null);
+        return false;
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(() => {});
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      ready.current = true;
+      glassHaptic.medium();
+      return true;
+    } catch (e: any) {
+      ready.current = false;
       setRec(null);
+      holdX.setValue(0);
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+      toast(e?.message || 'Não foi possível iniciar a gravação', 'err');
       return false;
     }
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(() => {});
-    await recorder.prepareToRecordAsync();
-    recorder.record();
-    ready.current = true;
-    glassHaptic.medium();
-    return true;
   };
 
   const finish = async (how: 'send' | 'cancel') => {
@@ -228,6 +248,14 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     p.onSendVoice({ uri, type: webm ? 'audio/webm' : 'audio/mp4', name: webm ? 'voz.webm' : 'voz.m4a' });
   };
 
+  const startRecRef = useRef(startRec);
+  const finishRef = useRef(finish);
+  useEffect(() => {
+    recRef.current = rec;
+    startRecRef.current = startRec;
+    finishRef.current = finish;
+  });
+
   useEffect(
     () => () => {
       if (ready.current) {
@@ -239,66 +267,66 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     [], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  const pan = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => !recRef.current,
-        onMoveShouldSetPanResponder: () => Boolean(recRef.current && !recRef.current.locked),
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderGrant: () => {
-          startedAt.current = Date.now();
-          setRec({ locked: false, started: Date.now() });
-          startRec().then((ok) => {
-            if (!ok) return;
-            if (ended.current === 'cancel') finish('cancel');
-            else if (ended.current) setRec((r) => (r ? { ...r, locked: true } : r));
-          });
-        },
-        onPanResponderMove: (_e, g) => {
-          if (!recRef.current || recRef.current.locked || ended.current) return;
-          holdX.setValue(Math.min(0, g.dx));
-          if (g.dx < -110) {
-            ended.current = 'cancel';
-            finish('cancel');
-          } else if (g.dy < -80) {
-            ended.current = 'lock';
-            glassHaptic.light();
-            holdX.setValue(0);
-            setRec((r) => (r ? { ...r, locked: true } : r));
-          }
-        },
-        onPanResponderRelease: () => {
-          if (ended.current) return;
-          const quick = Date.now() - startedAt.current < 350;
-          if (quick) {
-            ended.current = 'lock';
-            holdX.setValue(0);
-            setRec((r) => (r ? { ...r, locked: true } : r));
-            return;
-          }
-          ended.current = 'send';
-          if (ready.current) finish('send');
-          else setRec((r) => (r ? { ...r, locked: true } : r));
-        },
-        onPanResponderTerminate: () => {
-          if (!ended.current) {
-            ended.current = 'lock';
-            setRec((r) => (r ? { ...r, locked: true } : r));
-          }
-        },
-      }),
-    [], // eslint-disable-line react-hooks/exhaustive-deps
-  );
+  const [panHandlers, setPanHandlers] = useState<GestureResponderHandlers>({});
+  useEffect(() => {
+    const responder = PanResponder.create({
+      onStartShouldSetPanResponder: () => !recRef.current,
+      onMoveShouldSetPanResponder: () => Boolean(recRef.current && !recRef.current.locked),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        startedAt.current = Date.now();
+        setRec({ locked: false, started: Date.now() });
+        startRecRef.current().then((ok) => {
+          if (!ok) return;
+          if (ended.current === 'cancel') finishRef.current('cancel');
+          else if (ended.current) setRec((r) => (r ? { ...r, locked: true } : r));
+        });
+      },
+      onPanResponderMove: (_e, g) => {
+        if (!recRef.current || recRef.current.locked || ended.current) return;
+        holdX.setValue(Math.min(0, g.dx));
+        if (g.dx < -110) {
+          ended.current = 'cancel';
+          finishRef.current('cancel');
+        } else if (g.dy < -80) {
+          ended.current = 'lock';
+          glassHaptic.light();
+          holdX.setValue(0);
+          setRec((r) => (r ? { ...r, locked: true } : r));
+        }
+      },
+      onPanResponderRelease: () => {
+        if (ended.current) return;
+        const quick = Date.now() - startedAt.current < 350;
+        if (quick) {
+          ended.current = 'lock';
+          holdX.setValue(0);
+          setRec((r) => (r ? { ...r, locked: true } : r));
+          return;
+        }
+        ended.current = 'send';
+        if (ready.current) finishRef.current('send');
+        else setRec((r) => (r ? { ...r, locked: true } : r));
+      },
+      onPanResponderTerminate: () => {
+        if (!ended.current) {
+          ended.current = 'lock';
+          setRec((r) => (r ? { ...r, locked: true } : r));
+        }
+      },
+    });
+    const raf = requestAnimationFrame(() => setPanHandlers(responder.panHandlers));
+    return () => cancelAnimationFrame(raf);
+  }, [holdX]);
 
   const empty = !p.text.trim() && !p.files.length;
-  const secs = Math.floor((recState.durationMillis || 0) / 1000);
 
   if (rec?.locked) {
     return (
       <View style={s.wrap}>
         <GlassSurface isInteractive style={s.recBox}>
           <View style={[s.recDot, { backgroundColor: t.danger }]} />
-          <Text style={[s.recTime, { color: t.text }]}>{fmtClock(secs)}</Text>
+          <RecClock recorder={recorder} color={t.text} />
           <Text style={[s.muted, { color: t.muted, flex: 1 }]}>Gravando…</Text>
           <IconBtn icon="trash-outline" color={t.danger} label="Descartar" onPress={() => finish('cancel')} />
           <Pressable
@@ -473,7 +501,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
             {rec ? (
               <View style={[s.recInline]}>
                 <View style={[s.recDot, { backgroundColor: t.danger }]} />
-                <Text style={[s.recTime, { color: t.text }]}>{fmtClock(secs)}</Text>
+                <RecClock recorder={recorder} color={t.text} />
                 <Animated.View
                   style={{
                     flex: 1,
@@ -549,7 +577,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
               </Pressable>
             ) : (
               <View
-                {...pan.panHandlers}
+                {...panHandlers}
                 style={[
                   s.actionBtn,
                   { backgroundColor: rec ? t.danger : t.sunken },
@@ -573,6 +601,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     </View>
   );
 });
+
+function RecClock({
+  recorder,
+  color,
+}: {
+  recorder: ReturnType<typeof useAudioRecorder>;
+  color: string;
+}) {
+  const recState = useAudioRecorderState(recorder, 250);
+  const secs = Math.floor((recState.durationMillis || 0) / 1000);
+  return <Text style={[s.recTime, { color }]}>{fmtClock(secs)}</Text>;
+}
 
 function AttachBtn({
   sf,

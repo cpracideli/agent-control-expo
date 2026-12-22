@@ -1,5 +1,5 @@
 // Folha inferior (bottom sheet) unificada com gestos 1:1 na UI thread, física spring interruptível e haptics.
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -12,24 +12,30 @@ import {
   View,
   ViewStyle,
   useWindowDimensions,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
-import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import {
+  Gesture,
+  GestureDetector,
+  GestureHandlerRootView,
+  ScrollView as RNGHScrollView,
+} from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
   cancelAnimation,
   interpolate,
-  runOnJS,
+  useAnimatedScrollHandler,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic } from '@/components/glass';
+
+const AnimatedRNGHScrollView = Animated.createAnimatedComponent(RNGHScrollView);
 
 const DISMISS_DISTANCE = 110;
 const DISMISS_VELOCITY = 650;
@@ -50,6 +56,9 @@ const SNAP_BACK_SPRING = {
 export type DraggableSheetProps = {
   visible: boolean;
   onClose: () => void;
+  beforeClose?: () => boolean | Promise<boolean>;
+  disableBodySwipe?: boolean;
+  onDismiss?: () => void;
   title?: string;
   right?: React.ReactNode;
   children: React.ReactNode;
@@ -69,6 +78,9 @@ export type DraggableSheetProps = {
 export function DraggableSheet({
   visible,
   onClose,
+  beforeClose,
+  disableBodySwipe = false,
+  onDismiss,
   title,
   right,
   children,
@@ -89,8 +101,25 @@ export function DraggableSheet({
   const { height: winHeight } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
 
+  const [mounted, setMounted] = useState(visible);
+  if (visible && !mounted) {
+    setMounted(true);
+  }
+
   const sheetBottom = Math.min(Math.max(insets.bottom, 20), 34);
   const offscreenY = Math.max(Math.min(winHeight * 0.85, 760), 480);
+
+  const offscreenYRef = useRef(offscreenY);
+  const onDismissRef = useRef(onDismiss);
+  const dismissedRef = useRef(false);
+
+  useEffect(() => {
+    offscreenYRef.current = offscreenY;
+  }, [offscreenY]);
+
+  useEffect(() => {
+    onDismissRef.current = onDismiss;
+  });
 
   const translateY = useSharedValue(offscreenY);
   const startY = useSharedValue(0);
@@ -98,8 +127,18 @@ export function DraggableSheet({
   const scrollOffsetY = useSharedValue(0);
   const bodyDragging = useSharedValue(false);
   const closing = useSharedValue(false);
+  const checkingGuard = useSharedValue(false);
   const headerDidEnd = useSharedValue(false);
   const bodyDidEnd = useSharedValue(false);
+
+  const hasBeforeClose = Boolean(beforeClose);
+
+  const emitDismissOnce = useCallback(() => {
+    if (dismissedRef.current) return;
+    dismissedRef.current = true;
+    setMounted(false);
+    onDismissRef.current?.();
+  }, []);
 
   const triggerCloseHaptic = useCallback(() => {
     haptic.light();
@@ -109,38 +148,118 @@ export function DraggableSheet({
     onClose();
   }, [onClose]);
 
-  const animateClose = useCallback(
-    (withHaptic = true) => {
-      if (closing.value) return;
-      closing.value = true;
+  const snapBack = useCallback(() => {
+    closing.set(false);
+    translateY.set(
+      reducedMotion ? withTiming(0, { duration: 140 }) : withSpring(0, SNAP_BACK_SPRING),
+    );
+  }, [closing, reducedMotion, translateY]);
+
+  const runCloseAnimation = useCallback(
+    (withHaptic = true, velocityY?: number) => {
+      closing.set(true);
       if (withHaptic) haptic.light();
-      const target = Math.max(sheetHeight.value, 420) + 48;
-      translateY.value = withTiming(
-        target,
-        { duration: reducedMotion ? 120 : 190 },
-        (finished) => {
-          if (finished) {
-            runOnJS(finishClose)();
-          }
-        },
-      );
+      const target = Math.max(sheetHeight.get(), 420) + 60;
+      if (reducedMotion || velocityY === undefined) {
+        translateY.set(
+          withTiming(
+            target,
+            { duration: reducedMotion ? 120 : 190 },
+            (finished) => {
+              if (finished) scheduleOnRN(finishClose);
+            },
+          ),
+        );
+      } else {
+        translateY.set(
+          withSpring(
+            target,
+            {
+              velocity: Math.max(velocityY, 600),
+              damping: 30,
+              stiffness: 320,
+              mass: 0.75,
+              overshootClamping: true,
+            },
+            (finished) => {
+              if (finished) scheduleOnRN(finishClose);
+            },
+          ),
+        );
+      }
     },
     [closing, finishClose, reducedMotion, sheetHeight, translateY],
   );
 
+  const requestClose = useCallback(
+    async (withHaptic = true, velocityY?: number, fromGesture = false) => {
+      if (checkingGuard.get()) return;
+      if (!fromGesture && closing.get()) return;
+
+      if (beforeClose) {
+        checkingGuard.set(true);
+        closing.set(true);
+        try {
+          const allowed = await Promise.resolve(beforeClose());
+          if (!allowed) {
+            snapBack();
+            return;
+          }
+        } catch {
+          snapBack();
+          return;
+        } finally {
+          checkingGuard.set(false);
+        }
+      }
+
+      runCloseAnimation(withHaptic, velocityY);
+    },
+    [beforeClose, checkingGuard, closing, runCloseAnimation, snapBack],
+  );
+
+  const requestCloseFromGesture = useCallback(
+    (velocityY: number) => {
+      void requestClose(true, velocityY, true);
+    },
+    [requestClose],
+  );
+
   useEffect(() => {
     if (!visible) return;
-    closing.value = false;
-    headerDidEnd.value = false;
-    bodyDidEnd.value = false;
-    scrollOffsetY.value = 0;
-    bodyDragging.value = false;
+    dismissedRef.current = false;
+    checkingGuard.set(false);
+    closing.set(false);
+    headerDidEnd.set(false);
+    bodyDidEnd.set(false);
+    scrollOffsetY.set(0);
+    bodyDragging.set(false);
     cancelAnimation(translateY);
-    translateY.value = reducedMotion ? 24 : offscreenY;
-    translateY.value = reducedMotion
-      ? withTiming(0, { duration: 150 })
-      : withSpring(0, OPEN_SPRING);
-  }, [visible, reducedMotion, offscreenY, closing, headerDidEnd, bodyDidEnd, scrollOffsetY, bodyDragging, translateY]);
+    translateY.set(reducedMotion ? 24 : offscreenYRef.current);
+    translateY.set(
+      reducedMotion ? withTiming(0, { duration: 150 }) : withSpring(0, OPEN_SPRING),
+    );
+  }, [
+    visible,
+    reducedMotion,
+    checkingGuard,
+    closing,
+    headerDidEnd,
+    bodyDidEnd,
+    scrollOffsetY,
+    bodyDragging,
+    translateY,
+  ]);
+
+  // Garante desmontagem e disparo de onDismiss no Android/Web (e fallback seguro no iOS).
+  useEffect(() => {
+    if (visible || !mounted) return undefined;
+    const delay = Platform.OS === 'ios' ? 350 : 0;
+    const id = setTimeout(() => {
+      emitDismissOnce();
+    }, delay);
+    return () => clearTimeout(id);
+  }, [visible, mounted, emitDismissOnce]);
 
   const headerPan = useMemo(
     () =>
@@ -149,136 +268,172 @@ export function DraggableSheet({
         .failOffsetX([-28, 28])
         .onBegin(() => {
           cancelAnimation(translateY);
-          closing.value = false;
-          headerDidEnd.value = false;
-          startY.value = translateY.value;
+          closing.set(false);
+          headerDidEnd.set(false);
+          startY.set(translateY.get());
         })
         .onUpdate((e) => {
-          const next = startY.value + e.translationY;
-          translateY.value = next >= 0 ? next : next * RUBBER_BAND_FACTOR;
+          const next = startY.get() + e.translationY;
+          translateY.set(next >= 0 ? next : next * RUBBER_BAND_FACTOR);
         })
         .onEnd((e) => {
-          headerDidEnd.value = true;
-          const shouldClose = translateY.value > DISMISS_DISTANCE || e.velocityY > DISMISS_VELOCITY;
+          headerDidEnd.set(true);
+          const shouldClose = translateY.get() > DISMISS_DISTANCE || e.velocityY > DISMISS_VELOCITY;
           if (shouldClose) {
-            closing.value = true;
-            runOnJS(triggerCloseHaptic)();
-            const target = Math.max(sheetHeight.value, 420) + 60;
+            closing.set(true);
+            if (hasBeforeClose) {
+              scheduleOnRN(requestCloseFromGesture, e.velocityY);
+              return;
+            }
+            scheduleOnRN(triggerCloseHaptic);
+            const target = Math.max(sheetHeight.get(), 420) + 60;
             if (reducedMotion) {
-              translateY.value = withTiming(target, { duration: 130 }, (finished) => {
-                if (finished) runOnJS(finishClose)();
-              });
+              translateY.set(
+                withTiming(target, { duration: 130 }, (finished) => {
+                  if (finished) scheduleOnRN(finishClose);
+                }),
+              );
             } else {
-              translateY.value = withSpring(
-                target,
-                {
-                  velocity: Math.max(e.velocityY, 600),
-                  damping: 30,
-                  stiffness: 320,
-                  mass: 0.75,
-                  overshootClamping: true,
-                },
-                (finished) => {
-                  if (finished) runOnJS(finishClose)();
-                },
+              translateY.set(
+                withSpring(
+                  target,
+                  {
+                    velocity: Math.max(e.velocityY, 600),
+                    damping: 30,
+                    stiffness: 320,
+                    mass: 0.75,
+                    overshootClamping: true,
+                  },
+                  (finished) => {
+                    if (finished) scheduleOnRN(finishClose);
+                  },
+                ),
               );
             }
           } else {
-            translateY.value = reducedMotion
-              ? withTiming(0, { duration: 140 })
-              : withSpring(0, { ...SNAP_BACK_SPRING, velocity: e.velocityY });
+            translateY.set(
+              reducedMotion
+                ? withTiming(0, { duration: 140 })
+                : withSpring(0, { ...SNAP_BACK_SPRING, velocity: e.velocityY }),
+            );
           }
         })
         .onFinalize(() => {
-          if (!headerDidEnd.value && !closing.value && translateY.value !== 0) {
-            translateY.value = reducedMotion
-              ? withTiming(0, { duration: 140 })
-              : withSpring(0, SNAP_BACK_SPRING);
+          if (!headerDidEnd.get() && !closing.get() && translateY.get() !== 0) {
+            translateY.set(
+              reducedMotion ? withTiming(0, { duration: 140 }) : withSpring(0, SNAP_BACK_SPRING),
+            );
           }
         }),
-    [closing, finishClose, headerDidEnd, reducedMotion, sheetHeight, startY, translateY, triggerCloseHaptic],
+    [
+      closing,
+      finishClose,
+      hasBeforeClose,
+      headerDidEnd,
+      reducedMotion,
+      requestCloseFromGesture,
+      sheetHeight,
+      startY,
+      translateY,
+      triggerCloseHaptic,
+    ],
   );
 
   // Gesto no corpo quando não há conflito com scroll (ou quando ScrollView interno está no topo no nativo).
+  const bodyPanEnabled = !disableBodySwipe && (dragBody || (scroll && Platform.OS !== 'web'));
+
   const bodyPan = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(dragBody || (scroll && Platform.OS !== 'web'))
+        .enabled(bodyPanEnabled)
         .activeOffsetY(12)
         .failOffsetX([-24, 24])
         .onBegin(() => {
-          bodyDragging.value = false;
-          bodyDidEnd.value = false;
-          if (!scroll || scrollOffsetY.value <= 1) {
+          bodyDragging.set(false);
+          bodyDidEnd.set(false);
+          if (!scroll || scrollOffsetY.get() <= 1) {
             cancelAnimation(translateY);
-            closing.value = false;
-            startY.value = translateY.value;
+            closing.set(false);
+            startY.set(translateY.get());
           }
         })
         .onUpdate((e) => {
-          if (scroll && !bodyDragging.value) {
-            if (scrollOffsetY.value > 1 || e.translationY <= 0) return;
-            bodyDragging.value = true;
-            startY.value = translateY.value - e.translationY;
+          if (scroll && !bodyDragging.get()) {
+            if (scrollOffsetY.get() > 1 || e.translationY <= 0) return;
+            bodyDragging.set(true);
+            startY.set(translateY.get() - e.translationY);
           }
-          const next = startY.value + e.translationY;
+          const next = startY.get() + e.translationY;
           if (next >= 0) {
-            translateY.value = next;
+            translateY.set(next);
           } else if (dragBody && !scroll) {
-            translateY.value = next * RUBBER_BAND_FACTOR;
+            translateY.set(next * RUBBER_BAND_FACTOR);
           } else {
-            translateY.value = 0;
+            translateY.set(0);
           }
         })
         .onEnd((e) => {
-          if (scroll && !bodyDragging.value) return;
-          bodyDidEnd.value = true;
-          bodyDragging.value = false;
-          const shouldClose = translateY.value > DISMISS_DISTANCE || e.velocityY > DISMISS_VELOCITY;
+          if (scroll && !bodyDragging.get()) return;
+          bodyDidEnd.set(true);
+          bodyDragging.set(false);
+          const shouldClose = translateY.get() > DISMISS_DISTANCE || e.velocityY > DISMISS_VELOCITY;
           if (shouldClose) {
-            closing.value = true;
-            runOnJS(triggerCloseHaptic)();
-            const target = Math.max(sheetHeight.value, 420) + 60;
+            closing.set(true);
+            if (hasBeforeClose) {
+              scheduleOnRN(requestCloseFromGesture, e.velocityY);
+              return;
+            }
+            scheduleOnRN(triggerCloseHaptic);
+            const target = Math.max(sheetHeight.get(), 420) + 60;
             if (reducedMotion) {
-              translateY.value = withTiming(target, { duration: 130 }, (finished) => {
-                if (finished) runOnJS(finishClose)();
-              });
+              translateY.set(
+                withTiming(target, { duration: 130 }, (finished) => {
+                  if (finished) scheduleOnRN(finishClose);
+                }),
+              );
             } else {
-              translateY.value = withSpring(
-                target,
-                {
-                  velocity: Math.max(e.velocityY, 600),
-                  damping: 30,
-                  stiffness: 320,
-                  mass: 0.75,
-                  overshootClamping: true,
-                },
-                (finished) => {
-                  if (finished) runOnJS(finishClose)();
-                },
+              translateY.set(
+                withSpring(
+                  target,
+                  {
+                    velocity: Math.max(e.velocityY, 600),
+                    damping: 30,
+                    stiffness: 320,
+                    mass: 0.75,
+                    overshootClamping: true,
+                  },
+                  (finished) => {
+                    if (finished) scheduleOnRN(finishClose);
+                  },
+                ),
               );
             }
-          } else if (translateY.value !== 0) {
-            translateY.value = reducedMotion
-              ? withTiming(0, { duration: 140 })
-              : withSpring(0, { ...SNAP_BACK_SPRING, velocity: e.velocityY });
+          } else if (translateY.get() !== 0) {
+            translateY.set(
+              reducedMotion
+                ? withTiming(0, { duration: 140 })
+                : withSpring(0, { ...SNAP_BACK_SPRING, velocity: e.velocityY }),
+            );
           }
         })
         .onFinalize(() => {
-          bodyDragging.value = false;
-          if (!bodyDidEnd.value && !closing.value && translateY.value !== 0) {
-            translateY.value = reducedMotion
-              ? withTiming(0, { duration: 140 })
-              : withSpring(0, SNAP_BACK_SPRING);
+          bodyDragging.set(false);
+          if (!bodyDidEnd.get() && !closing.get() && translateY.get() !== 0) {
+            translateY.set(
+              reducedMotion ? withTiming(0, { duration: 140 }) : withSpring(0, SNAP_BACK_SPRING),
+            );
           }
         }),
     [
       bodyDidEnd,
       bodyDragging,
+      bodyPanEnabled,
       closing,
       dragBody,
       finishClose,
+      hasBeforeClose,
       reducedMotion,
+      requestCloseFromGesture,
       scroll,
       scrollOffsetY,
       sheetHeight,
@@ -293,20 +448,23 @@ export function DraggableSheet({
     [bodyPan],
   );
 
-  const onBodyScroll = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      scrollOffsetY.value = e.nativeEvent.contentOffset.y;
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      scrollOffsetY.set(e.contentOffset.y);
     },
-    [scrollOffsetY],
-  );
+  });
 
   const scrimStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(translateY.value, [0, 360], [1, 0], Extrapolation.CLAMP),
+    opacity: interpolate(translateY.get(), [0, 360], [1, 0], Extrapolation.CLAMP),
   }));
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
+    transform: [{ translateY: translateY.get() }],
   }));
+
+  if (!visible && !mounted) {
+    return null;
+  }
 
   const hasHeader = Boolean(title || right || showCloseWithoutTitle);
 
@@ -321,7 +479,7 @@ export function DraggableSheet({
             </Text>
             {right}
             <Pressable
-              onPress={() => animateClose(true)}
+              onPress={() => void requestClose(true)}
               hitSlop={10}
               accessibilityRole="button"
               accessibilityLabel="Fechar"
@@ -344,37 +502,51 @@ export function DraggableSheet({
     </GestureDetector>
   );
 
+  const scrollContentStyle = [
+    { padding: 16, gap: 10, paddingBottom: sheetBottom + 16 },
+    contentContainerStyle,
+  ];
+
   const bodyNode = scroll ? (
     Platform.OS !== 'web' ? (
-      <GestureDetector gesture={scrollSimultaneous}>
-        <ScrollView
+      disableBodySwipe ? (
+        <AnimatedRNGHScrollView
           bounces={false}
           overScrollMode="never"
-          onScroll={onBodyScroll}
+          onScroll={scrollHandler}
           scrollEventThrottle={16}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={[
-            { padding: 16, gap: 10, paddingBottom: sheetBottom + 16 },
-            contentContainerStyle,
-          ]}
+          contentContainerStyle={scrollContentStyle}
         >
           {children}
-        </ScrollView>
-      </GestureDetector>
+        </AnimatedRNGHScrollView>
+      ) : (
+        <GestureDetector gesture={scrollSimultaneous}>
+          <AnimatedRNGHScrollView
+            bounces={false}
+            overScrollMode="never"
+            onScroll={scrollHandler}
+            scrollEventThrottle={16}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={scrollContentStyle}
+          >
+            {children}
+          </AnimatedRNGHScrollView>
+        </GestureDetector>
+      )
     ) : (
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[
-          { padding: 16, gap: 10, paddingBottom: sheetBottom + 16 },
-          contentContainerStyle,
-        ]}
+        contentContainerStyle={scrollContentStyle}
       >
         {children}
       </ScrollView>
     )
-  ) : dragBody ? (
+  ) : dragBody && !disableBodySwipe ? (
     <GestureDetector gesture={bodyPan}>
-      <Animated.View collapsable={false} style={[bodyStyle ?? st.flexBody]}>{children}</Animated.View>
+      <Animated.View collapsable={false} style={[bodyStyle ?? st.flexBody]}>
+        {children}
+      </Animated.View>
     </GestureDetector>
   ) : (
     <View style={bodyStyle ?? st.flexBody}>{children}</View>
@@ -385,7 +557,8 @@ export function DraggableSheet({
       visible={visible}
       transparent
       animationType="none"
-      onRequestClose={() => animateClose(false)}
+      onRequestClose={() => void requestClose(false)}
+      onDismiss={emitDismissOnce}
       statusBarTranslucent
     >
       <GestureHandlerRootView style={st.root}>
@@ -396,7 +569,7 @@ export function DraggableSheet({
           <Animated.View style={[st.scrim, scrimStyle]}>
             <Pressable
               style={StyleSheet.absoluteFill}
-              onPress={() => animateClose(true)}
+              onPress={() => void requestClose(true)}
               accessibilityLabel="Fechar"
             />
           </Animated.View>
@@ -404,7 +577,7 @@ export function DraggableSheet({
           <Animated.View
             onLayout={(e) => {
               const h = e.nativeEvent.layout.height;
-              if (h > 0) sheetHeight.value = h;
+              if (h > 0) sheetHeight.set(h);
             }}
             style={[
               st.sheet,

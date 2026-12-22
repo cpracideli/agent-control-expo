@@ -1,6 +1,6 @@
 // Linha do tempo hierárquica (waterfall) de um processamento e da conversa agregada.
 // Porte de TraceWaterfall / ConversationWaterfall (pages/TraceFlow.jsx), no layout móvel do original.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControlProps, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic } from '@/components/glass';
@@ -125,14 +125,22 @@ export function TraceWaterfall({ detail, spans, botMap, selectedSpanId, onSelect
   refreshControl?: React.ReactElement<RefreshControlProps>; header?: React.ReactElement | null;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  useEffect(() => { setCollapsed(new Set()); }, [detail?.id]);
+  const detailId = detail?.id || '';
+  const [prevDetailId, setPrevDetailId] = useState(detailId);
+  if (detailId !== prevDetailId) {
+    setPrevDetailId(detailId);
+    if (collapsed.size > 0) setCollapsed(new Set());
+  }
   const { rows } = useMemo(() => buildSpanTree(spans, collapsed), [spans, collapsed]);
   const traceStart = useMemo(() => {
-    if (detail?.startedAt) return detail.startedAt;
-    if (!spans?.length) return 0;
-    return Math.min(...spans.map((x) => x.startedAt || Infinity));
+    const dStart = Number(detail?.startedAt);
+    if (Number.isFinite(dStart) && dStart > 0) return dStart;
+    if (!Array.isArray(spans) || !spans.length) return 0;
+    const valid = spans.map((x) => Number(x?.startedAt)).filter((n) => Number.isFinite(n) && n > 0);
+    return valid.length ? Math.min(...valid) : 0;
   }, [detail?.startedAt, spans]);
-  const totalMs = Math.max(1, traceDuration(detail, spans, now));
+  const rawTotal = traceDuration(detail, spans, now);
+  const totalMs = Math.max(1, Number.isFinite(rawTotal) ? rawTotal : 1);
   const toggle = (id: string) => setCollapsed((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   return (
@@ -145,10 +153,14 @@ export function TraceWaterfall({ detail, spans, botMap, selectedSpanId, onSelect
       ListEmptyComponent={<EmptyCanvas text="Nenhum span registrado neste trace." />}
       renderItem={({ item }: { item: any }) => {
         const span = item.span;
-        const durMs = spanDuration(span, now);
-        const startOff = Math.max(0, (span.startedAt || traceStart) - traceStart);
-        const leftPct = Math.max(0, Math.min(99, (startOff / totalMs) * 100));
-        const widthPct = Math.max(0.5, Math.min(100 - leftPct, (durMs / totalMs) * 100));
+        const rawDur = spanDuration(span, now);
+        const durMs = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 0;
+        const spStart = Number(span.startedAt);
+        const startOff = Number.isFinite(spStart) && spStart > 0 && traceStart > 0 ? Math.max(0, spStart - traceStart) : 0;
+        const rawLeft = (startOff / totalMs) * 100;
+        const leftPct = Number.isFinite(rawLeft) ? Math.max(0, Math.min(99, rawLeft)) : 0;
+        const rawWidth = (durMs / totalMs) * 100;
+        const widthPct = Number.isFinite(rawWidth) ? Math.max(0.5, Math.min(100 - leftPct, rawWidth)) : 0.5;
         return (
           <SpanRow span={span} depth={item.depth} hasChildren={item.hasChildren} childCount={item.childCount} collapsed={item.collapsed} botMap={botMap}
             durMs={durMs} leftPct={leftPct} widthPct={widthPct} bottleneck={isBottleneck(span, totalMs, item.isRoot, now)} isRoot={item.isRoot}
@@ -169,7 +181,7 @@ export function ConversationWaterfall({ aggregate, botMap, selectedSpanKey, onSe
   const t = useTheme();
   const [collapsedRuns, setCollapsedRuns] = useState<Set<string>>(() => new Set());
   const [collapsedSpans, setCollapsedSpans] = useState<Set<string>>(() => new Set());
-  const runs: any[] = aggregate?.runs || [];
+  const runs: any[] = useMemo(() => (Array.isArray(aggregate?.runs) ? aggregate.runs : []), [aggregate]);
   const totalMs = Math.max(1, aggregate?.totalMs || 1);
   const allCollapsed = runs.length > 0 && runs.every((r) => collapsedRuns.has(r.trace.id));
   const toggleRun = (id: string) => setCollapsedRuns((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -278,11 +290,18 @@ export function ConversationWaterfall({ aggregate, botMap, selectedSpanKey, onSe
         const { row, traceStart } = item;
         const span = row.span;
         const key = `${tr.id}::${span.id}`;
-        const durMs = spanDuration(span, now);
-        const relStart = Math.max(0, Math.min(run.durMs, (span.startedAt || traceStart) - traceStart));
-        const abs = run.offsetMs + relStart;
-        const leftPct = Math.max(0, Math.min(99, (abs / totalMs) * 100));
-        const widthPct = Math.max(0.5, Math.min(100 - leftPct, (durMs / totalMs) * 100));
+        const rawDur = spanDuration(span, now);
+        const durMs = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 0;
+        const spStart = Number(span.startedAt);
+        const relStart =
+          Number.isFinite(spStart) && spStart > 0 && traceStart > 0
+            ? Math.max(0, Math.min(run.durMs || 0, spStart - traceStart))
+            : 0;
+        const abs = (Number(run.offsetMs) || 0) + relStart;
+        const rawLeft = (abs / totalMs) * 100;
+        const leftPct = Number.isFinite(rawLeft) ? Math.max(0, Math.min(99, rawLeft)) : 0;
+        const rawWidth = (durMs / totalMs) * 100;
+        const widthPct = Number.isFinite(rawWidth) ? Math.max(0.5, Math.min(100 - leftPct, rawWidth)) : 0.5;
         return (
           <SpanRow span={span} depth={row.depth + 1} hasChildren={row.hasChildren} childCount={row.childCount} collapsed={row.collapsed} botMap={botMap}
             durMs={durMs} leftPct={leftPct} widthPct={widthPct} bottleneck={isBottleneck(span, run.durMs, row.isRoot, now)} isRoot={row.isRoot}

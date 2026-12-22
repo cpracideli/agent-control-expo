@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Tabs, useRouter, useSegments } from 'expo-router';
+import { Tabs, useSegments } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { useTheme } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 import { DOCK_BY_ID, DOCK_CATALOG, useDock } from '@/lib/dock';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { get } from '@/lib/api';
 import { NativeIcon, haptic } from '@/components/glass';
 
@@ -82,7 +83,7 @@ function useTabLiveStatus(enabled: boolean): TabLiveStatus {
 
 function RunningBottomAccessory({ running }: { running: RunningItem[] }) {
   const t = useTheme();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const placement = NativeTabs.BottomAccessory.usePlacement();
   const current = running[0];
   if (!current) return null;
@@ -98,9 +99,9 @@ function RunningBottomAccessory({ running }: { running: RunningItem[] }) {
   const handleOpen = () => {
     haptic.light();
     if (current.chatId && current.chatId.startsWith('web:')) {
-      router.push({ pathname: '/chat', params: { chat: current.chatId.slice(4) } } as any);
+      navigateScreen('chat', { chat: current.chatId.slice(4) });
     } else {
-      router.push('/hoje' as any);
+      navigateScreen('hoje');
     }
   };
 

@@ -1,14 +1,14 @@
 // Anotar imagem: arraste para destacar uma área, escreva a instrução e envie para uma conversa web.
 // O web desenha num <canvas>; aqui a composição (imagem + retângulo vermelho → PNG) é feita num WebView invisível,
 // a partir da imagem baixada localmente (data URL, sem problema de CORS/canvas "tainted").
-import React, { useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-import { useRouter } from 'expo-router';
 import { useTheme } from '@/constants/theme';
 import { authHeaders } from '@/lib/api';
 import { artifactFileUrl, artifactsApi, downloadArtifact, type Artifact } from '@/lib/artifacts/api';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { useLoad } from '@/lib/ops/util';
 import { Label, MenuRow, Sheet, SmallBtn, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
 
@@ -39,9 +39,9 @@ export default function AnnotateSheet({ item, onClose }: { item: Artifact; onClo
   const t = useTheme();
   const ops = useOpsStyles();
   const toast = useToast();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const chats = useLoad(() => artifactsApi.chats(), []);
-  const webChats = (chats.data || []).filter((c: any) => c.kind === 'web' && !c.archived);
+  const webChats = (Array.isArray(chats.data) ? chats.data : []).filter((c: any) => c.kind === 'web' && !c.archived);
   const [chatId, setChatId] = useState(item.chatId?.startsWith('web:') ? item.chatId : '');
   const [pickOpen, setPickOpen] = useState(false);
   const [note, setNote] = useState('');
@@ -52,6 +52,18 @@ export default function AnnotateSheet({ item, onClose }: { item: Artifact; onClo
   const box = useRef({ w: 1, h: 1 });
   const drag = useRef<{ x: number; y: number } | null>(null);
   const pending = useRef<{ resolve: (b64: string) => void; reject: (e: Error) => void } | null>(null);
+  const composeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (composeTimerRef.current) clearTimeout(composeTimerRef.current);
+      if (pending.current) {
+        pending.current.reject(new Error('Cancelado'));
+        pending.current = null;
+      }
+    },
+    [],
+  );
 
   const targetId = chatId || webChats[0]?.id || '';
   const target = webChats.find((c: any) => c.id === targetId);
@@ -64,16 +76,40 @@ export default function AnnotateSheet({ item, onClose }: { item: Artifact; onClo
     return new Promise((resolve, reject) => {
       pending.current = { resolve, reject };
       setComposeDoc(composeHtml(`data:${mime};base64,${b64}`, rect));
-      setTimeout(() => { if (pending.current) { pending.current.reject(new Error('Tempo esgotado ao gerar a imagem anotada')); pending.current = null; } }, 30000);
+      if (composeTimerRef.current) clearTimeout(composeTimerRef.current);
+      composeTimerRef.current = setTimeout(() => {
+        composeTimerRef.current = null;
+        if (pending.current) {
+          pending.current.reject(new Error('Tempo esgotado ao gerar a imagem anotada'));
+          pending.current = null;
+          setComposeDoc('');
+        }
+      }, 30000);
     });
   };
   const onComposed = (e: WebViewMessageEvent) => {
-    const p = pending.current; pending.current = null; setComposeDoc('');
+    if (composeTimerRef.current) {
+      clearTimeout(composeTimerRef.current);
+      composeTimerRef.current = null;
+    }
+    const p = pending.current;
+    pending.current = null;
+    setComposeDoc('');
     if (!p) return;
     try {
       const m = JSON.parse(e.nativeEvent.data);
       if (m.ok && m.b64) p.resolve(m.b64); else p.reject(new Error(m.error || 'Falha ao gerar a imagem anotada'));
     } catch (er: any) { p.reject(er); }
+  };
+  const onComposeError = () => {
+    if (composeTimerRef.current) {
+      clearTimeout(composeTimerRef.current);
+      composeTimerRef.current = null;
+    }
+    const p = pending.current;
+    pending.current = null;
+    setComposeDoc('');
+    p?.reject(new Error('Falha no compositor da imagem anotada'));
   };
 
   const submit = async () => {
@@ -86,14 +122,14 @@ export default function AnnotateSheet({ item, onClose }: { item: Artifact; onClo
       await artifactsApi.send(targetId, msg, [{ name: 'anotado-' + item.origName.replace(/\.[^.]+$/, '') + '.png', type: 'image/png', data: b64 }]);
       toast('Anotação enviada ao chat');
       onClose();
-      router.push({ pathname: '/chat', params: { chat: targetId.slice(4) } } as any);
+      navigateScreen('chat', { chat: targetId.slice(4) });
     } catch (e: any) {
       toast(e?.message || 'Erro', 'err');
     } finally { setBusy(false); }
   };
 
   return (
-    <Sheet visible full title={'Anotar: ' + item.origName} onClose={onClose}>
+    <Sheet visible full disableBodySwipe title={'Anotar: ' + item.origName} onClose={onClose}>
       <Text style={ops.muted}>Arraste sobre a imagem para destacar a área.</Text>
       <View
         style={{ width: '100%', aspectRatio: ratio, borderRadius: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: '#000000' }}
@@ -119,8 +155,29 @@ export default function AnnotateSheet({ item, onClose }: { item: Artifact; onClo
       {rect && rect.w > 0.005 ? <SmallBtn icon="close-circle-outline" sf="xmark.circle" label="Limpar destaque" onPress={() => setRect(null)} /> : null}
 
       <Label>Enviar para conversa</Label>
-      <MenuRow icon="chatbubbles-outline" label={target?.title || (chats.loading ? 'Carregando…' : 'Nenhuma conversa web')} sub="Toque para trocar"
-        onPress={webChats.length ? () => setPickOpen(true) : undefined} />
+      <MenuRow
+        icon="chatbubbles-outline"
+        label={target?.title || (chats.loading ? 'Carregando…' : 'Nenhuma conversa web')}
+        sub={pickOpen ? 'Toque para recolher' : 'Toque para trocar'}
+        onPress={webChats.length ? () => setPickOpen((o) => !o) : undefined}
+      />
+      {pickOpen && webChats.length ? (
+        <View style={[s.pickerCard, { backgroundColor: t.card, borderColor: t.border }]}>
+          <ScrollView nestedScrollEnabled style={{ maxHeight: 220 }} contentContainerStyle={{ gap: 6, padding: 8 }}>
+            {webChats.map((c: any) => (
+              <MenuRow
+                key={c.id}
+                label={c.title || c.id}
+                on={c.id === targetId}
+                onPress={() => {
+                  setChatId(c.id);
+                  setPickOpen(false);
+                }}
+              />
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
       <Label>Comentário / instrução</Label>
       <TextInput style={[ops.input, { minHeight: 76, textAlignVertical: 'top' }]} multiline value={note} onChangeText={setNote}
         placeholder="O que ajustar ou analisar nesta área?" placeholderTextColor={t.muted} />
@@ -131,13 +188,24 @@ export default function AnnotateSheet({ item, onClose }: { item: Artifact; onClo
 
       {composeDoc ? (
         <View style={{ width: 1, height: 1, opacity: 0, position: 'absolute' }} pointerEvents="none">
-          <WebView source={{ html: composeDoc }} originWhitelist={['*']} javaScriptEnabled onMessage={onComposed} style={{ width: 1, height: 1 }} />
+          <WebView
+            source={{ html: composeDoc }}
+            originWhitelist={['*']}
+            javaScriptEnabled
+            onMessage={onComposed}
+            onError={onComposeError}
+            style={{ width: 1, height: 1 }}
+          />
         </View>
       ) : null}
-
-      <Sheet visible={pickOpen} title="Enviar para conversa" onClose={() => setPickOpen(false)}>
-        {webChats.map((c: any) => <MenuRow key={c.id} label={c.title || c.id} on={c.id === targetId} onPress={() => { setChatId(c.id); setPickOpen(false); }} />)}
-      </Sheet>
     </Sheet>
   );
 }
+
+const s = StyleSheet.create({
+  pickerCard: {
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+});

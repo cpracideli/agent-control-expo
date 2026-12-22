@@ -1,7 +1,6 @@
 // Briefing Diário (Página Viva "briefing-diario"): resumo do dia + áudio (podcast) do briefing.
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { File as FsFile, Paths } from 'expo-file-system';
 import type { SFSymbol } from 'sf-symbols-typescript';
@@ -10,11 +9,12 @@ import { NativeIcon, haptic as glassHaptic, type IoniconsName } from '@/componen
 import { Card, GlassPill } from '@/components/ui';
 import { authHeaders, getBaseUrl } from '@/lib/api';
 import { BRIEFING_PAGE_ID, ops } from '@/lib/ops/bridge';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { hhmm, localDay, mmss } from '@/lib/ops/util';
 import { Badge, Empty, Section, Skeleton, SmallBtn, kitStyles, useOpsStyles, useToast } from './kit';
 
 // Resolve a fonte tocável: URL remota (com authHeaders) ou data URL gravada em arquivo temporário.
-function resolveSource(p: any): { uri: string; headers?: Record<string, string> } | null {
+async function resolveSource(p: any): Promise<{ uri: string; headers?: Record<string, string> } | null> {
   if (p?.audioDataUrl) {
     const m = /^data:([^;,]+)[^,]*;base64,(.*)$/s.exec(p.audioDataUrl);
     if (Platform.OS === 'web' || !m) return { uri: p.audioDataUrl };
@@ -23,7 +23,7 @@ function resolveSource(p: any): { uri: string; headers?: Record<string, string> 
     try {
       if (f.exists) f.delete();
       f.create();
-      f.write(m[2], { encoding: 'base64' });
+      await f.write(m[2], { encoding: 'base64' });
     } catch {
       return null;
     }
@@ -43,56 +43,107 @@ function AudioBar({ podcast }: { podcast: any }) {
   const toast = useToast();
   const player = useRef<AudioPlayer | null>(null);
   const sub = useRef<{ remove: () => void } | null>(null);
+  const inFlightRef = useRef<Promise<AudioPlayer | null> | null>(null);
+  const genRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState(0);
   const [dur, setDur] = useState<number>(podcast?.durationSec || 0);
   const [speed, setSpeed] = useState(1);
   const [barW, setBarW] = useState(160);
-  const has = Boolean(podcast?.audioDataUrl || podcast?.audioUrl);
+  const audioUrl = podcast?.audioUrl || '';
+  const audioDataUrl = podcast?.audioDataUrl || '';
+  const durationSec = podcast?.durationSec || 0;
+  const sourceKey = `${audioUrl}|${audioDataUrl}`;
+  const [prevSourceKey, setPrevSourceKey] = useState(sourceKey);
+  if (prevSourceKey !== sourceKey) {
+    setPrevSourceKey(sourceKey);
+    setLoading(false);
+    setPlaying(false);
+    setPos(0);
+    setDur(durationSec);
+  }
+  const has = Boolean(audioDataUrl || audioUrl);
 
-  useEffect(
-    () => () => {
+  // Limpa e recria player sempre que a fonte do podcast mudar ou ao desmontar.
+  useEffect(() => {
+    genRef.current += 1;
+    inFlightRef.current = null;
+    try {
+      sub.current?.remove();
+      player.current?.pause();
+      player.current?.remove();
+    } catch {}
+    sub.current = null;
+    player.current = null;
+
+    return () => {
+      genRef.current += 1;
+      inFlightRef.current = null;
       try {
         sub.current?.remove();
         player.current?.pause();
         player.current?.remove();
       } catch {}
-    },
-    [],
-  );
+      sub.current = null;
+      player.current = null;
+    };
+  }, [sourceKey]);
 
   if (!has) return null;
 
-  const ensure = async () => {
+  const ensure = async (): Promise<AudioPlayer | null> => {
     if (player.current) return player.current;
-    setLoading(true);
-    try {
-      await setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-      const src = resolveSource(podcast);
-      if (!src) throw new Error('Áudio indisponível');
-      const p = createAudioPlayer(src);
-      player.current = p;
-      sub.current = p.addListener('playbackStatusUpdate', (st) => {
-        setPlaying(st.playing);
-        setPos(st.currentTime);
-        if (st.duration && Number.isFinite(st.duration)) setDur(st.duration);
-        if (st.didJustFinish) {
-          setPlaying(false);
-          setPos(0);
-          p.seekTo(0);
+    if (inFlightRef.current) return inFlightRef.current;
+
+    const myGen = genRef.current;
+    let task: Promise<AudioPlayer | null> | null = null;
+    task = (async () => {
+      setLoading(true);
+      try {
+        await setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+        const src = await resolveSource(podcast);
+        if (genRef.current !== myGen) return null;
+        if (!src) throw new Error('Áudio indisponível');
+        const p = createAudioPlayer(src);
+        if (genRef.current !== myGen) {
+          try { p.remove(); } catch {}
+          return null;
         }
-      });
-      return p;
-    } finally {
-      setLoading(false);
-    }
+        player.current = p;
+        sub.current = p.addListener('playbackStatusUpdate', (st: any) => {
+          if (genRef.current !== myGen) return;
+          if (st?.error) {
+            setLoading(false);
+            setPlaying(false);
+            toast(typeof st.error === 'string' ? st.error : 'Falha na reprodução do áudio', 'err');
+            return;
+          }
+          setPlaying(Boolean(st.playing));
+          setPos(Number.isFinite(st.currentTime) ? st.currentTime : 0);
+          if (st.duration && Number.isFinite(st.duration)) setDur(st.duration);
+          if (st.didJustFinish) {
+            setPlaying(false);
+            setPos(0);
+            Promise.resolve(p.seekTo(0)).catch(() => {});
+          }
+        });
+        return p;
+      } finally {
+        if (genRef.current === myGen) setLoading(false);
+        if (inFlightRef.current === task) inFlightRef.current = null;
+      }
+    })();
+
+    inFlightRef.current = task;
+    return task;
   };
 
   const toggle = async () => {
     glassHaptic.light();
     try {
       const p = await ensure();
+      if (!p) return;
       if (p.playing) p.pause();
       else p.play();
     } catch (e: any) {
@@ -136,7 +187,7 @@ function AudioBar({ podcast }: { podcast: any }) {
           const x = (e.nativeEvent as any).locationX || 0;
           if (player.current && dur) {
             const tm = Math.max(0, Math.min(1, x / barW)) * dur;
-            player.current.seekTo(tm);
+            Promise.resolve(player.current.seekTo(tm)).catch(() => {});
             setPos(tm);
           }
         }}
@@ -155,6 +206,15 @@ function AudioBar({ podcast }: { podcast: any }) {
   );
 }
 
+function cronTimeBadge(cron?: unknown): string | null {
+  const m = /^\s*(\d{1,2})\s+(\d{1,2})\b/.exec(String(cron || ''));
+  if (!m) return null;
+  const min = Number(m[1]);
+  const hour = Number(m[2]);
+  if (min > 59 || hour > 23) return null;
+  return `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
 export default function BriefingBlock({
   ld,
   schedules,
@@ -167,34 +227,33 @@ export default function BriefingBlock({
   const t = useTheme();
   const opsStyles = useOpsStyles();
   const toast = useToast();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const [busy, setBusy] = useState(false);
+  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const d = ld.data;
 
-  if (ld.loading && !d) return <Skeleton rows={2} height={64} />;
-  const today = d?.date === localDay();
-  const sched = (Array.isArray(schedules) ? schedules : []).find((x) =>
-    /briefing/i.test(String(x.description || '') + ' ' + String(x.prompt || '').slice(0, 300)),
+  useEffect(
+    () => () => {
+      if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+    },
+    [],
   );
-  const openPage = () => router.push({ pathname: '/dashboards', params: { id: BRIEFING_PAGE_ID } } as any);
+
+  if (ld.loading && !d) return <Skeleton rows={2} height={64} />;
+  const dayStr = String(d?.date || '').slice(0, 10);
+  const today = Boolean(dayStr) && dayStr === localDay();
+  const sched = (Array.isArray(schedules) ? schedules : []).find((x) =>
+    /briefing/i.test(String(x?.description || '') + ' ' + String(x?.prompt || '').slice(0, 300)),
+  );
+  const schedTime = cronTimeBadge(sched?.cron);
+  const openPage = () => navigateScreen('dashboards', { id: BRIEFING_PAGE_ID });
 
   if (!today) {
     return (
       <Section
         icon="sunny-outline"
         title="Briefing Diário"
-        right={
-          sched?.cron ? (
-            <Badge>
-              {sched.cron
-                .split(' ')
-                .slice(0, 2)
-                .reverse()
-                .map((x: string) => x.padStart(2, '0'))
-                .join(':')}
-            </Badge>
-          ) : undefined
-        }
+        right={schedTime ? <Badge>{schedTime}</Badge> : undefined}
       >
         <Empty
           icon="sunny-outline"
@@ -218,7 +277,11 @@ export default function BriefingBlock({
                   try {
                     await ops.runSchedule(sched.id);
                     toast('Gerando o briefing…');
-                    setTimeout(onReload, 15000);
+                    if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+                    reloadTimerRef.current = setTimeout(() => {
+                      reloadTimerRef.current = null;
+                      onReload();
+                    }, 15000);
                   } catch (e: any) {
                     toast(e.message, 'err');
                   } finally {
@@ -231,50 +294,75 @@ export default function BriefingBlock({
                 variant="primary"
                 icon="add"
                 label="Ativar briefing"
-                onPress={() => router.push('/schedules' as any)}
+                onPress={() => navigateScreen('schedules')}
               />
             )}
-            {d?.date ? <SmallBtn icon="eye-outline" label="Ver o último" onPress={openPage} /> : null}
+            {dayStr ? <SmallBtn icon="eye-outline" label="Ver o último" onPress={openPage} /> : null}
           </View>
         </Empty>
       </Section>
     );
   }
 
-  const crit: any[] = Array.isArray(d.critical) ? d.critical : [];
-  const news: any[] = Array.isArray(d.news) ? d.news : [];
-  const repos: any[] = Array.isArray(d.repos) ? d.repos : [];
+  const crit: any[] = Array.isArray(d?.critical) ? d.critical : [];
+  const news: any[] = Array.isArray(d?.news) ? d.news : [];
+  const repos: any[] = Array.isArray(d?.repos) ? d.repos : [];
+  const cards: any[] = Array.isArray(d?.cards) ? d.cards : [];
   const more = (n: number) => (n > 1 ? ` (+${n - 1})` : '');
-  const dateLabel = new Date(d.date + 'T12:00:00').toLocaleDateString('pt-BR', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'short',
-  });
-  const bullets: { sf: SFSymbol; fallback: IoniconsName; color: string; title: string; text: string }[] = [
-    {
-      sf: 'exclamationmark.circle.fill',
-      fallback: 'alert-circle-outline',
-      color: crit.length ? t.danger : t.ok,
-      title: 'Crítico',
-      text: crit.length ? crit.slice(0, 2).map((c) => c.title).join(' · ') + more(crit.length - 1) : 'Nada crítico hoje.',
-    },
-    {
-      sf: 'newspaper.fill',
-      fallback: 'newspaper-outline',
-      color: t.accent,
-      title: 'Tech & IA',
-      text: news.length ? news[0].title + more(news.length) : 'Sem novidades relevantes.',
-    },
-    {
-      sf: 'star.fill',
-      fallback: 'star-outline',
-      color: t.warn,
-      title: 'Repos em alta',
-      text: repos.length
-        ? repos[0].repo + (repos[0].desc ? ' — ' + repos[0].desc : '') + more(repos.length)
-        : 'Sem repositórios novos.',
-    },
-  ];
+  const parsedDate = new Date(dayStr + 'T12:00:00');
+  const dateLabel = Number.isNaN(parsedDate.getTime())
+    ? dayStr
+    : parsedDate.toLocaleDateString('pt-BR', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'short',
+      });
+
+  const hasStructured = crit.length > 0 || news.length > 0 || repos.length > 0;
+  const bullets: { sf: SFSymbol; fallback: IoniconsName; color: string; title: string; text: string }[] =
+    !hasStructured && cards.length > 0
+      ? cards.slice(0, 4).map((card, idx) => ({
+          sf: 'sparkles' as SFSymbol,
+          fallback: 'sparkles-outline' as IoniconsName,
+          color: t.accent,
+          title: String(card?.title ?? `Resumo ${idx + 1}`),
+          text: String(card?.body ?? ''),
+        }))
+      : [
+          {
+            sf: 'exclamationmark.circle.fill',
+            fallback: 'alert-circle-outline',
+            color: crit.length ? t.danger : t.ok,
+            title: 'Crítico',
+            text: crit.length
+              ? crit
+                  .slice(0, 2)
+                  .map((c) => String(c?.title ?? String(c ?? '')))
+                  .filter(Boolean)
+                  .join(' · ') + more(crit.length - 1)
+              : 'Nada crítico hoje.',
+          },
+          {
+            sf: 'newspaper.fill',
+            fallback: 'newspaper-outline',
+            color: t.accent,
+            title: 'Tech & IA',
+            text: news.length
+              ? String(news[0]?.title ?? String(news[0] ?? '')) + more(news.length)
+              : 'Sem novidades relevantes.',
+          },
+          {
+            sf: 'star.fill',
+            fallback: 'star-outline',
+            color: t.warn,
+            title: 'Repos em alta',
+            text: repos.length
+              ? String(repos[0]?.repo ?? repos[0]?.title ?? String(repos[0] ?? '')) +
+                (repos[0]?.desc ? ' — ' + String(repos[0].desc) : '') +
+                more(repos.length)
+              : 'Sem repositórios novos.',
+          },
+        ];
 
   return (
     <Card style={{ gap: 12, borderColor: t.accent + '44' }}>
@@ -285,11 +373,11 @@ export default function BriefingBlock({
         <View style={{ flex: 1, minWidth: 140 }}>
           <View style={kitStyles.wrap}>
             <Text style={[s.heroTitle, { color: t.text }]}>Briefing Diário</Text>
-            <Badge kind="ok">{'Pronto' + (d.generatedAt ? ' · ' + hhmm(d.generatedAt) : '')}</Badge>
+            <Badge kind="ok">{'Pronto' + (d?.generatedAt ? ' · ' + hhmm(d.generatedAt) : '')}</Badge>
           </View>
           <Text style={opsStyles.muted} numberOfLines={2}>
             {dateLabel}
-            {d.summary ? ' · ' + d.summary : ''}
+            {d?.summary ? ' · ' + String(d.summary) : ''}
           </Text>
         </View>
         <GlassPill
@@ -300,8 +388,8 @@ export default function BriefingBlock({
         />
       </View>
       <View style={{ gap: 8 }}>
-        {bullets.map((b) => (
-          <View key={b.title} style={[s.bullet, { backgroundColor: t.sunken }]}>
+        {bullets.map((b, i) => (
+          <View key={b.title + '#' + i} style={[s.bullet, { backgroundColor: t.sunken }]}>
             <View style={kitStyles.row}>
               <NativeIcon sf={b.sf} fallback={b.fallback} size={13} color={b.color} />
               <Text style={[s.bTitle, { color: t.muted }]}>{b.title}</Text>
@@ -312,7 +400,7 @@ export default function BriefingBlock({
           </View>
         ))}
       </View>
-      <AudioBar podcast={d.podcast} />
+      <AudioBar podcast={d?.podcast} />
     </Card>
   );
 }

@@ -53,8 +53,15 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
   };
   useEffect(() => {
     if (editing) return;
-    if (f.mode === 'github' && !gh.loaded && !gh.loading) loadGh(false);
-    if (f.mode === 'existing' && !dirs.loaded && !dirs.loading) loadDirs();
+    if (f.mode === 'github' && !gh.loaded && !gh.loading) {
+      const raf = requestAnimationFrame(() => void loadGh(false));
+      return () => cancelAnimationFrame(raf);
+    }
+    if (f.mode === 'existing' && !dirs.loaded && !dirs.loading) {
+      const raf = requestAnimationFrame(() => void loadDirs());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
   }, [editing, f.mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Variáveis de ambiente
@@ -69,12 +76,15 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
   useEffect(() => {
     if (!editing) return undefined;
     let cancel = false;
-    setEnvLoading(true);
-    projectsApi.envs(initial.id)
-      .then((res) => { if (!cancel) { setSavedEnvs((res?.items || []).map((it: any) => ({ ...it, replacing: false, newValue: '', show: false, deleted: false }))); setEnvLoadErr(''); } })
-      .catch((e) => { if (!cancel) setEnvLoadErr(e.message); })
-      .finally(() => { if (!cancel) setEnvLoading(false); });
-    return () => { cancel = true; };
+    const raf = requestAnimationFrame(() => {
+      if (cancel) return;
+      setEnvLoading(true);
+      projectsApi.envs(initial.id)
+        .then((res) => { if (!cancel) { setSavedEnvs((res?.items || []).map((it: any) => ({ ...it, replacing: false, newValue: '', show: false, deleted: false }))); setEnvLoadErr(''); } })
+        .catch((e) => { if (!cancel) setEnvLoadErr(e.message); })
+        .finally(() => { if (!cancel) setEnvLoading(false); });
+    });
+    return () => { cancel = true; cancelAnimationFrame(raf); };
   }, [editing, initial?.id]);
 
   const effectiveSlug = slugTouched ? slugifyProject(f.slug) : slugifyProject(f.name);
@@ -110,7 +120,10 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
     const savedKeys = new Set(savedEnvs.map((x) => x.key));
     const upd = new Map<string, string>();
     const add: { key: string; value: string }[] = [];
-    for (const e of entries) (savedKeys.has(e.key) ? upd.set(e.key, e.value) : add.push(e));
+    for (const e of entries) {
+      if (savedKeys.has(e.key)) upd.set(e.key, e.value);
+      else add.push(e);
+    }
     if (upd.size) setSavedEnvs((cur) => cur.map((it) => (upd.has(it.key) ? { ...it, replacing: true, deleted: false, newValue: upd.get(it.key)! } : it)));
     if (add.length) {
       setNewEnvs((cur) => {
@@ -204,10 +217,10 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
         ))}
       </View>
       <Label>Instruções do projeto</Label>
-      <TextInput style={[ops.input, { minHeight: 90, textAlignVertical: 'top' }]} multiline value={f.instructions} onChangeText={set('instructions')} placeholder="Ex.: Sempre rode npm test antes de concluir. Banco local é Postgres 17." placeholderTextColor={t.muted} />
+      <TextInput style={[ops.input, { minHeight: 90, textAlignVertical: 'top' }]} multiline autoFocus={initialSection === 'instructions'} value={f.instructions} onChangeText={set('instructions')} placeholder="Ex.: Sempre rode npm test antes de concluir. Banco local é Postgres 17." placeholderTextColor={t.muted} />
       <Text style={ops.muted}>Aplicadas automaticamente em todas as conversas deste projeto.</Text>
 
-      <Card style={{ gap: 10 }}>
+      <Card style={[{ gap: 10 }, initialSection === 'env' && { borderColor: t.accent, borderWidth: 1.5 }]}>
         <View style={kitStyles.row}>
           <NativeIcon sf="arrow.triangle.branch" fallback="git-branch-outline" size={16} color={t.accent} weight="semibold" />
           <Text style={[s.boxTitle, { color: t.text }]}>Repositório GitHub & Workspace</Text>
@@ -337,7 +350,7 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
         )}
       </Card>
 
-      <Card style={{ gap: 10 }}>
+      <Card style={[{ gap: 10 }, initialSection === 'env' && { borderColor: t.accent, borderWidth: 1.5 }]}>
         <Pressable style={kitStyles.row} onPress={() => { glassHaptic.selection(); setShowDefaults((v) => !v); }}>
           <NativeIcon sf="gearshape" fallback="settings-outline" size={16} color={t.accent} weight="semibold" />
           <Text style={[s.boxTitle, { color: t.text, flex: 1 }]}>Padrões de execução (opcional)</Text>
@@ -368,7 +381,7 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
         ) : null}
       </Card>
 
-      <Card style={{ gap: 10 }}>
+      <Card style={[{ gap: 10 }, initialSection === 'env' && { borderColor: t.accent, borderWidth: 1.5 }]}>
         <View style={kitStyles.row}>
           <NativeIcon sf="lock.fill" fallback="lock-closed-outline" size={15} color={t.accent} weight="semibold" />
           <Text style={[s.boxTitle, { color: t.text, flex: 1 }]}>Variáveis de ambiente</Text>

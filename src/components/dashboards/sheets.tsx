@@ -1,5 +1,5 @@
 // Folhas da tela de Páginas: formulário (criar/editar), histórico de versões e dados persistentes do Mini-App.
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Switch, Text, TextInput, View } from 'react-native';
 import { useTheme } from '@/constants/theme';
 import { Card } from '@/components/ui';
@@ -33,7 +33,7 @@ export function PageForm({ initial, bots, onClose, onSaved }: { initial: Partial
     const r = editing
       ? await run('save', () => pagesApi.patch(initial.id!, body), 'Página salva')
       : await run('save', () => pagesApi.add(body), 'Página criada');
-    if (r) { onSaved(r); onClose(); }
+    if (r) { onClose(); onSaved(r); }
   };
 
   return (
@@ -95,17 +95,24 @@ export function PageHistorySheet({ page, onClose, onRestored }: { page: PageItem
   );
 }
 
+const LARGE_JSON_LIMIT = 60000;
+
 export function PageDataSheet({ page, onClose, onSaved }: { page: PageItem; onClose: () => void; onSaved?: () => void }) {
   const ops = useOpsStyles();
   const toast = useToast();
   const ld = useLoad(() => pagesApi.data(page.id), [page.id]);
-  const [raw, setRaw] = useState('');
+  const [editedRaw, setEditedRaw] = useState<string | null>(null);
+  const [allowLarge, setAllowLarge] = useState(false);
   const [busy, run] = useAction(toast);
   const codeInput = [ops.input, { fontFamily: mono, fontSize: 12.5, minHeight: 240, textAlignVertical: 'top' as const }];
-  useEffect(() => {
-    if (ld.data !== undefined && ld.data !== null) setRaw(JSON.stringify(ld.data, null, 2));
-  }, [ld.data]);
+  const loadedRaw =
+    ld.data !== undefined && ld.data !== null
+      ? JSON.stringify(ld.data, null, 2)
+      : '';
+  const isTooLarge = editedRaw === null && !allowLarge && loadedRaw.length > LARGE_JSON_LIMIT;
+  const raw = editedRaw !== null ? editedRaw : loadedRaw;
   const save = async () => {
+    if (isTooLarge) return;
     let parsed: any;
     try { parsed = JSON.parse(raw || '{}'); } catch { return toast('JSON inválido', 'err'); }
     const r = await run('save', () => pagesApi.setData(page.id, parsed), 'Dados do Mini-App salvos');
@@ -113,17 +120,25 @@ export function PageDataSheet({ page, onClose, onSaved }: { page: PageItem; onCl
   };
   return (
     <Sheet visible full title={'Dados persistentes — ' + page.title} onClose={onClose}
-      right={<SmallBtn variant="primary" label="Salvar" busy={busy === 'save'} disabled={ld.loading} onPress={save} />}>
+      right={<SmallBtn variant="primary" label="Salvar" busy={busy === 'save'} disabled={ld.loading || isTooLarge} onPress={save} />}>
       <Text style={ops.muted}>
         Estado JSON salvo no SQLite e acessível via <Text style={{ fontFamily: mono }}>window.PageData</Text> dentro da página (e em <Text style={{ fontFamily: mono }}>/p/{page.id}/TOKEN/data</Text> se pública).
       </Text>
       <ErrorLine error={ld.error} onRetry={() => ld.reload()} />
-      {ld.loading ? <Skeleton rows={1} height={240} /> : (
-        <TextInput style={codeInput} multiline value={raw} onChangeText={setRaw} autoCapitalize="none" autoCorrect={false} spellCheck={false} scrollEnabled={false} />
+      {ld.loading ? <Skeleton rows={1} height={240} /> : isTooLarge ? (
+        <View style={{ gap: 10 }}>
+          <Text style={ops.muted}>
+            Este JSON é grande ({Math.round(loadedRaw.length / 1024)} KB, possivelmente com áudio ou mídia embutida). Editar diretamente no celular pode deixar o teclado lento.
+          </Text>
+          <Text style={[ops.pre, { maxHeight: 220 }]} numberOfLines={14}>{loadedRaw.slice(0, 1500)}…</Text>
+          <SmallBtn icon="create-outline" sf="square.and.pencil" label="Carregar JSON completo para editar" onPress={() => setAllowLarge(true)} />
+        </View>
+      ) : (
+        <TextInput style={codeInput} multiline value={raw} onChangeText={setEditedRaw} autoCapitalize="none" autoCorrect={false} spellCheck={false} scrollEnabled={false} />
       )}
       <View style={[kitStyles.row, { justifyContent: 'flex-end' }]}>
         <SmallBtn label="Cancelar" onPress={onClose} />
-        <SmallBtn variant="primary" icon="save-outline" sf="square.and.arrow.down" label="Salvar JSON" busy={busy === 'save'} disabled={ld.loading} onPress={save} />
+        <SmallBtn variant="primary" icon="save-outline" sf="square.and.arrow.down" label="Salvar JSON" busy={busy === 'save'} disabled={ld.loading || isTooLarge} onPress={save} />
       </View>
     </Sheet>
   );

@@ -22,18 +22,20 @@ function Meter({
   percent,
   resetsAt,
   sub,
+  now,
 }: {
   label: string;
   percent?: number | null;
   resetsAt?: string | null;
   sub?: string;
+  now: number;
 }) {
   const t = useTheme();
   const ops = useOpsStyles();
   const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
   const k = pressureKind(pct, 100);
   const color = k === 'err' ? t.danger : k === 'warn' ? t.warn : t.ok;
-  const info = formatResetInfo(resetsAt, Date.now());
+  const info = formatResetInfo(resetsAt, now);
   const footer = [
     resetsAt ? (info.expired ? 'janela renovada' : `renova em ${info.compactCountdown} (${info.resetAtLabel})`) : '',
     sub,
@@ -106,11 +108,18 @@ function Block({
   );
 }
 
+function fmtBal(bal: any): string {
+  if (!bal) return '—';
+  const n = Number(bal.totalBalance);
+  const cur = bal.currency || 'USD';
+  return Number.isFinite(n) ? (cur === 'USD' ? `$${n.toFixed(2)}` : `${n.toFixed(2)} ${cur}`) : '—';
+}
+
 export default function LimitsCard({ providers }: { providers: any }) {
   const t = useTheme();
   const ops = useOpsStyles();
   const use = useLoad(() => provApi.usage(), [], 60000);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const x = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(x);
@@ -123,11 +132,6 @@ export default function LimitsCard({ providers }: { providers: any }) {
   const sp = d?.spending;
   const showCp = Boolean(cp && (cp.installed !== false || cp.quotas?.length));
   const showOc = Boolean(oc && (oc.installed !== false || oc.rateLimited || oc.partialRateLimited));
-  const fmtBal = () => {
-    const n = Number(bal.totalBalance);
-    const cur = bal.currency || 'USD';
-    return Number.isFinite(n) ? (cur === 'USD' ? `$${n.toFixed(2)}` : `${n.toFixed(2)} ${cur}`) : '—';
-  };
   return (
     <Card title="Cotas e limites" icon="speedometer-outline">
       <ErrorLine error={use.error} onRetry={() => use.reload()} />
@@ -136,35 +140,37 @@ export default function LimitsCard({ providers }: { providers: any }) {
         <View>
           {d.claude ? (
             <Block id="claude" title="Claude" limited={Boolean(lim('claude'))}>
-              {(d.claude.limits || []).map((l: any) => (
-                <Meter key={l.kind} label={CLAUDE_KIND[l.kind] || l.label || l.kind} percent={l.percent} resetsAt={l.resetsAt} />
+              {(Array.isArray(d.claude.limits) ? d.claude.limits : []).map((l: any) => (
+                <Meter key={l.kind} label={CLAUDE_KIND[l.kind] || l.label || l.kind} percent={l.percent} resetsAt={l.resetsAt} now={now} />
               ))}
               {d.claude.extra && Number(d.claude.extra.limit) > 0 ? (
                 <Meter
                   label="Crédito extra"
                   percent={(Number(d.claude.extra.used || 0) / Number(d.claude.extra.limit)) * 100}
                   sub={`${d.claude.extra.used ?? 0}/${d.claude.extra.limit}`}
+                  now={now}
                 />
               ) : null}
-              {!(d.claude.limits || []).length && !d.claude.error ? <Hint>Sem janelas de limite lidas.</Hint> : null}
+              {!(Array.isArray(d.claude.limits) && d.claude.limits.length) && !d.claude.error ? <Hint>Sem janelas de limite lidas.</Hint> : null}
               <Status v={d.claude} />
             </Block>
           ) : null}
           {d.antigravity ? (
             <Block id="antigravity" title="Antigravity" limited={Boolean(lim('antigravity'))}>
-              {(d.antigravity.groups || []).map((g: any) => (
+              {(Array.isArray(d.antigravity.groups) ? d.antigravity.groups : []).map((g: any) => (
                 <Meter
-                  key={g.label + g.resetsAt}
+                  key={String(g?.label || '') + String(g?.resetsAt || '')}
                   label={g.label}
                   percent={g.percent}
                   resetsAt={g.resetsAt}
-                  sub={`${(g.models || []).length} modelos`}
+                  sub={`${Array.isArray(g.models) ? g.models.length : 0} modelos`}
+                  now={now}
                 />
               ))}
               <Status v={d.antigravity} />
             </Block>
           ) : null}
-          {showCp ? (
+          {showCp && cp ? (
             <Block
               id="copilot"
               title="GitHub Copilot"
@@ -186,13 +192,14 @@ export default function LimitsCard({ providers }: { providers: any }) {
                     percent={q.percent}
                     resetsAt={q.resetsAt || cp.resetsAt}
                     sub={q.entitlement > 0 ? `${q.used ?? 0}/${q.entitlement} créd.` : undefined}
+                    now={now}
                   />
                 ),
               )}
               <Status v={cp} />
             </Block>
           ) : null}
-          {showOc ? (
+          {showOc && oc ? (
             <Block
               id="opencode"
               title="OpenCode"
@@ -216,6 +223,7 @@ export default function LimitsCard({ providers }: { providers: any }) {
                   percent={oc.estimate.percent}
                   resetsAt={oc.estimate.freesAt}
                   sub={oc.estimate.limit ? `${oc.estimate.used}/${oc.estimate.limit}` : undefined}
+                  now={now}
                 />
               ) : null}
               {oc.limitedModels?.length ? <Hint>Modelos limitados: {oc.limitedModels.join(', ')}</Hint> : null}
@@ -230,7 +238,7 @@ export default function LimitsCard({ providers }: { providers: any }) {
           {bal?.ok ? (
             <Block id="deepseek" title="DeepSeek (saldo)" limited={bal.isAvailable === false}>
               <View style={kitStyles.row}>
-                <Text style={{ color: t.text, fontSize: 18, fontWeight: '700', flex: 1 }}>{fmtBal()}</Text>
+                <Text style={{ color: t.text, fontSize: 18, fontWeight: '700', flex: 1 }}>{fmtBal(bal)}</Text>
                 <Badge
                   kind={bal.isAvailable === false ? 'err' : Number(bal.totalBalance) < 0.25 ? 'warn' : 'ok'}
                   small

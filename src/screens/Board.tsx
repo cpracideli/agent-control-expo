@@ -1,6 +1,6 @@
 // Board: quadro Kanban de tarefas compartilhado entre você e os bots (Liquid Glass iOS 26).
 // Busca inline estilo iOS, SegmentedControl para status, cards inset grouped e detalhe/edição em Sheet com grabber.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '@/constants/theme';
@@ -70,15 +70,29 @@ function BoardInner() {
   const [optimistic, setOptimistic] = useState<Record<string, string>>({});
   const [menuFor, setMenuFor] = useState<any>(null);
   const [busy, setBusy] = useState('');
+  const formTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (formTimerRef.current) clearTimeout(formTimerRef.current);
+    },
+    [],
+  );
+  const openFormAfterClose = useCallback((tk: any) => {
+    if (formTimerRef.current) clearTimeout(formTimerRef.current);
+    formTimerRef.current = setTimeout(() => {
+      formTimerRef.current = null;
+      setForm(tk);
+    }, 300);
+  }, []);
   useBridgeEvents(['task', 'prompt'], () => {
     tickets.reload();
     runner.reload();
   });
 
-  const botList: any[] = bots.data || [];
+  const botList: any[] = Array.isArray(bots.data) ? bots.data : [];
   const all = useMemo(
     () =>
-      (tickets.data || []).map((tk) =>
+      (Array.isArray(tickets.data) ? tickets.data : []).map((tk) =>
         optimistic[tk.id] && optimistic[tk.id] !== tk.status ? { ...tk, status: optimistic[tk.id] } : tk,
       ),
     [tickets.data, optimistic],
@@ -103,17 +117,23 @@ function BoardInner() {
   // Deep link: /board?ticket=ID abre o detalhe; /board?new=1 abre o formulário.
   useEffect(() => {
     const id = params.ticket ? String(params.ticket) : '';
-    if (!id || !tickets.data) return;
-    if (tickets.data.some((x) => x.id === id)) setDetailId(id);
-    else toast('Tarefa não encontrada.', 'err');
-    router.setParams({ ticket: '' } as any);
+    if (!id || !Array.isArray(tickets.data)) return;
+    const exists = tickets.data.some((x) => x.id === id);
+    const raf = requestAnimationFrame(() => {
+      router.setParams({ ticket: '' } as any);
+      if (exists) setDetailId(id);
+      else toast('Tarefa não encontrada.', 'err');
+    });
+    return () => cancelAnimationFrame(raf);
   }, [params.ticket, tickets.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (params.new) {
-      setForm({});
+    if (!params.new) return;
+    const raf = requestAnimationFrame(() => {
       router.setParams({ new: '' } as any);
-    }
+      setForm({});
+    });
+    return () => cancelAnimationFrame(raf);
   }, [params.new]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reloadAll = () => {
@@ -416,6 +436,7 @@ function BoardInner() {
             </Text>
           ) : undefined
         }
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 40 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -439,7 +460,7 @@ function BoardInner() {
         <TicketDetailSheet
           ticket={detail}
           onClose={() => setDetailId(null)}
-          onEdit={(tk) => setForm(tk)}
+          onEdit={(tk) => openFormAfterClose(tk)}
           onChanged={reloadAll}
         />
       ) : null}
@@ -478,7 +499,7 @@ function BoardInner() {
             onPress={() => {
               const tk = menuFor;
               setMenuFor(null);
-              setForm(tk);
+              openFormAfterClose(tk);
             }}
           />
         ) : null}

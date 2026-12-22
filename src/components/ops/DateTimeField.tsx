@@ -1,5 +1,5 @@
 // Campo de data/hora simples e multiplataforma (sem módulo nativo): atalhos + digitação "AAAA-MM-DD HH:mm".
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTheme } from '@/constants/theme';
 import { Chip } from './kit';
@@ -14,8 +14,23 @@ export const toLocalText = (iso?: string) => {
 export const parseLocalText = (txt: string): string => {
   const m = txt.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/);
   if (!m) return '';
-  const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
-  return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+  const y = +m[1];
+  const mo = +m[2];
+  const day = +m[3];
+  const hh = +m[4];
+  const mm = +m[5];
+  const d = new Date(y, mo - 1, day, hh, mm);
+  if (
+    Number.isNaN(d.getTime()) ||
+    d.getFullYear() !== y ||
+    d.getMonth() !== mo - 1 ||
+    d.getDate() !== day ||
+    d.getHours() !== hh ||
+    d.getMinutes() !== mm
+  ) {
+    return '';
+  }
+  return d.toISOString();
 };
 
 // value/onChange trabalham em ISO (ou '' quando vazio).
@@ -29,12 +44,24 @@ export default function DateTimeField({
   disabled?: boolean;
 }) {
   const t = useTheme();
-  const [text, setText] = useState(toLocalText(value));
+  const [text, setText] = useState(() => toLocalText(value));
+  const lastEmittedRef = useRef<string>(value);
+
   useEffect(() => {
-    setText(toLocalText(value));
+    if (value !== lastEmittedRef.current) {
+      lastEmittedRef.current = value;
+      setText(toLocalText(value));
+    }
   }, [value]);
+
+  const emitExternal = (iso: string) => {
+    lastEmittedRef.current = iso;
+    setText(toLocalText(iso));
+    onChange(iso);
+  };
+
   const shortcut = (d: Date) => {
-    onChange(d.toISOString());
+    emitExternal(d.toISOString());
   };
   const inHours = (h: number) => new Date(Date.now() + h * 3600e3);
   const at = (days: number, hour: number) => {
@@ -51,7 +78,9 @@ export default function DateTimeField({
         editable={!disabled}
         onChangeText={(val) => {
           setText(val);
-          onChange(parseLocalText(val));
+          const parsed = parseLocalText(val);
+          lastEmittedRef.current = parsed;
+          onChange(parsed);
         }}
         placeholder="AAAA-MM-DD HH:mm"
         placeholderTextColor={t.muted}
@@ -70,7 +99,7 @@ export default function DateTimeField({
         <Chip label="+1 h" onPress={() => !disabled && shortcut(inHours(1))} />
         <Chip label="Hoje 18h" onPress={() => !disabled && shortcut(at(0, 18))} />
         <Chip label="Amanhã 9h" onPress={() => !disabled && shortcut(at(1, 9))} />
-        <Chip label="Limpar" onPress={() => !disabled && onChange('')} />
+        <Chip label="Limpar" onPress={() => !disabled && emitExternal('')} />
       </View>
       {bad ? (
         <Text style={{ color: t.danger, fontSize: 12 }}>

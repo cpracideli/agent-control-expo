@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { api } from '@/lib/api';
+import { useDock } from '@/lib/dock';
 import { hashToRoute } from '@/lib/ops/nav';
 import { reliabilityGet } from '@/lib/ops/util';
 import { Badge, Sheet, SmallBtn, iconToSf, kitStyles, useOpsStyles, useToast, type IconName } from './kit';
@@ -25,18 +26,25 @@ export function useReliability() {
     return d;
   }, []);
   useEffect(() => {
-    load();
+    let alive = true;
+    const fetchNow = () => {
+      void reliabilityGet(false).then((d) => {
+        if (alive) setData(d);
+      });
+    };
+    fetchNow();
     const id = setInterval(() => {
-      if (AppState.currentState === 'active') load();
+      if (AppState.currentState === 'active') fetchNow();
     }, 60000);
     const sub = AppState.addEventListener('change', (st) => {
-      if (st === 'active') load();
+      if (st === 'active') fetchNow();
     });
     return () => {
+      alive = false;
       clearInterval(id);
       sub.remove();
     };
-  }, [load]);
+  }, []);
   return { data, setData, load };
 }
 
@@ -173,12 +181,10 @@ export default function ReliabilityLight({
   const t = useTheme();
   const opsStyles = useOpsStyles();
   const router = useRouter();
+  const { dock } = useDock();
   const [open, setOpen] = useState(false);
   const alerts: any[] = Array.isArray(data?.alerts) ? data.alerts : [];
   const n = alerts.length;
-  useEffect(() => {
-    if (!n) setOpen(false);
-  }, [n]);
   if (!n) return null;
 
   const sev = alerts.some((a) => a.severity === 'err') ? 'err' : 'warn';
@@ -186,7 +192,7 @@ export default function ReliabilityLight({
   const first = alerts[0];
   const firstMeta = CAT[first.category] || CAT.quiet;
   const go = (href: string) => {
-    const r = hashToRoute(href);
+    const r = hashToRoute(href, dock);
     if (r) {
       setOpen(false);
       router.push(r);
@@ -227,7 +233,7 @@ export default function ReliabilityLight({
           <NativeIcon sf="chevron.right" fallback="chevron-forward" size={14} color={t.muted} weight="semibold" />
         </GlassSurface>
       </Pressable>
-      <Sheet visible={open} title={'Alertas (' + n + ')'} onClose={() => setOpen(false)} full>
+      <Sheet visible={open && n > 0} title={'Alertas (' + n + ')'} onClose={() => setOpen(false)} full>
         {alerts.map((a) => (
           <AlertCard key={a.id} a={a} onNavigate={go} onSnoozed={onSnoozed} onRefresh={() => onChanged?.()} />
         ))}

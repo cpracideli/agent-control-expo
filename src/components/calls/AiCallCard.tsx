@@ -1,6 +1,6 @@
 // Ligar com IA: formulário, ligação ao vivo (polling) e histórico com transcrição.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { AppState, Pressable, Text, TextInput, View } from 'react-native';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { ops } from '@/lib/ops/bridge';
@@ -30,7 +30,10 @@ export default function AiCallCard() {
   const [showAll, setShowAll] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
 
   useEffect(() => { ops.bots().then((l) => { if (alive.current && Array.isArray(l)) setBots(l); }).catch(() => {}); }, []);
 
@@ -44,13 +47,19 @@ export default function AiCallCard() {
   const live = useMemo(() => (calls || []).find(isLiveAiCall) || null, [calls]);
 
   useEffect(() => {
-    reload();
-    const id = setInterval(reload, live ? 2000 : 30000);
-    return () => clearInterval(id);
-  }, [reload, Boolean(live)]); // eslint-disable-line react-hooks/exhaustive-deps
+    const raf = requestAnimationFrame(() => {
+      void reload();
+    });
+    const id = setInterval(() => {
+      if (AppState.currentState === 'active') void reload();
+    }, live ? 2000 : 30000);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearInterval(id);
+    };
+  }, [reload, live]);
   useEffect(() => {
     if (!live?.connectedAt) return undefined;
-    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [live?.connectedAt]);

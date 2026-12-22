@@ -16,9 +16,11 @@ type Props = {
   onSelectSpan: (id: string | null) => void; now: number; compact: boolean; onToggleCompact?: () => void; expandedKey?: string;
 };
 
+const MAX_SVG = 4096;
+
 function Halo({ w, h, rx }: { w: number; h: number; rx: number }) {
   const t = useTheme();
-  const a = useRef(new Animated.Value(0.25)).current;
+  const [a] = useState(() => new Animated.Value(0.25));
   useEffect(() => {
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(a, { toValue: 0.9, duration: 800, useNativeDriver: true }),
@@ -37,18 +39,19 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
   const vRef = useRef<any>(null);
   const hRef = useRef<any>(null);
 
-  // Topologia: evita recalcular o layout a cada tick de 1 s.
-  const topoKey = useMemo(() => (spans || []).map((x) => `${x.id}:${x.parentSpanId || ''}:${x.kind || ''}:${x.isToolGroup ? x.toolCount : ''}`).join('|'), [spans]);
-  const spansRef = useRef(spans); spansRef.current = spans;
-  const edgesRef = useRef(edges); edgesRef.current = edges;
-  const layout = useMemo(() => computeGraphLayout(spansRef.current, edgesRef.current, { compact }), [topoKey, compact]); // eslint-disable-line react-hooks/exhaustive-deps
+  const layout = useMemo(() => computeGraphLayout(spans || [], edges || [], { compact }), [spans, edges, compact]);
   const liveById = useMemo(() => new Map((spans || []).map((x) => [x.id, x])), [spans]);
   const hasRunning = useMemo(() => (spans || []).some((x) => x.status === 'running'), [spans]);
 
-  const contentW = Math.max(box.w, layout.width * k);
-  const contentH = Math.max(box.h, layout.height * k);
-  const offX = (contentW - layout.width * k) / 2;
-  const offY = (contentH - layout.height * k) / 2;
+  const rawEdgeW = Math.max(1, layout.width * k);
+  const rawEdgeH = Math.max(1, layout.height * k);
+  const edgeCapScale = Math.min(1, MAX_SVG / Math.max(rawEdgeW, rawEdgeH));
+  const svgW = Math.max(1, rawEdgeW * edgeCapScale);
+  const svgH = Math.max(1, rawEdgeH * edgeCapScale);
+  const contentW = Math.max(box.w, rawEdgeW);
+  const contentH = Math.max(box.h, rawEdgeH);
+  const offX = (contentW - rawEdgeW) / 2;
+  const offY = (contentH - rawEdgeH) / 2;
 
   const fitToView = useCallback(() => {
     if (!box.w || !layout.nodes.length) { setK(1); return; }
@@ -65,8 +68,13 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
   const lastFit = useRef('');
   const fitKey = `${detailId}|${compact ? 1 : 0}|${expandedKey}|${box.w}x${box.h}`;
   useEffect(() => {
-    if (!detailId || !box.w) return;
-    if (lastFit.current !== fitKey || layout.nodes.length <= 2) { lastFit.current = fitKey; fitToView(); }
+    if (!detailId || !box.w) return undefined;
+    if (lastFit.current !== fitKey || layout.nodes.length <= 2) {
+      lastFit.current = fitKey;
+      const raf = requestAnimationFrame(() => fitToView());
+      return () => cancelAnimationFrame(raf);
+    }
+    return undefined;
   }, [detailId, fitKey, layout.nodes.length, fitToView, box.w]);
 
   const zoom = (f: number) => setK((v) => Math.max(0.15, Math.min(2.2, v * f)));
@@ -90,21 +98,37 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
     return <View style={{ padding: 24 }}><Empty icon="git-network-outline" tone="muted" title="Sem spans" text="Nenhum span registrado neste trace." /></View>;
   }
 
+  const bgW = Math.min(MAX_SVG, Math.max(0, box.w));
+  const bgH = Math.min(MAX_SVG, Math.max(0, box.h));
+
   return (
     <View style={{ flex: 1 }} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; if (width !== box.w || height !== box.h) setBox({ w: width, h: height }); }}>
+      {bgW > 0 && bgH > 0 ? (
+        <Svg width={bgW} height={bgH} pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Defs>
+            <Pattern id="tr-dots" width={24} height={24} patternUnits="userSpaceOnUse">
+              <Circle cx={1} cy={1} r={1} fill={t.border} />
+            </Pattern>
+          </Defs>
+          <Rect width="100%" height="100%" fill="url(#tr-dots)" />
+        </Svg>
+      ) : null}
       <ScrollView ref={vRef} style={{ flex: 1 }} contentContainerStyle={{ minHeight: contentH }} nestedScrollEnabled>
         <ScrollView ref={hRef} horizontal nestedScrollEnabled contentContainerStyle={{ minWidth: contentW }} showsHorizontalScrollIndicator={false}>
           <Pressable onPress={() => onSelectSpan(null)} style={{ width: contentW, height: contentH }}>
-            <Svg width={contentW} height={contentH} style={StyleSheet.absoluteFill}>
-              <Defs>
-                <Pattern id="tr-dots" width={24} height={24} patternUnits="userSpaceOnUse">
-                  <Circle cx={1} cy={1} r={1} fill={t.border} />
-                </Pattern>
-              </Defs>
-              <Rect width="100%" height="100%" fill="url(#tr-dots)" />
-            </Svg>
-            <Svg width={layout.width * k} height={layout.height * k} viewBox={`${layout.minX} ${layout.minY} ${layout.width} ${layout.height}`}
-              style={{ position: 'absolute', left: offX, top: offY }}>
+            <Svg
+              width={svgW}
+              height={svgH}
+              viewBox={`${layout.minX} ${layout.minY} ${layout.width} ${layout.height}`}
+              style={{
+                position: 'absolute',
+                left: offX,
+                top: offY,
+                ...(edgeCapScale < 1
+                  ? { transformOrigin: 'top left', transform: [{ scale: 1 / edgeCapScale }] }
+                  : {}),
+              }}
+            >
               {layout.edges.map((e: any) => {
                 const target = liveById.get(e.to);
                 const run = target?.status === 'running';

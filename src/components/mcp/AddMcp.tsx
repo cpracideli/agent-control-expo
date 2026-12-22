@@ -118,7 +118,22 @@ export default function AddMcp({
       <Label>Provider</Label>
       <View style={styles.wrap}>
         {providers.map((p) => (
-          <Chip key={p.id} label={p.label} on={f.provider === p.id} onPress={() => p.ok && set('provider')(p.id)} />
+          <View key={p.id} style={p.ok ? undefined : { opacity: 0.42 }} pointerEvents={p.ok ? 'auto' : 'none'}>
+            <Chip
+              label={p.label}
+              on={f.provider === p.id}
+              onPress={
+                p.ok
+                  ? () =>
+                      setF((c) => ({
+                        ...c,
+                        provider: p.id,
+                        transport: c.transport === 'sse' && !SUPPORTS_SSE.has(p.id) ? 'http' : c.transport,
+                      }))
+                  : undefined
+              }
+            />
+          </View>
         ))}
       </View>
       <Label>Nome</Label>

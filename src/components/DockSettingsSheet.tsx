@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
 import { Button, GroupedList, SectionHeader, SheetModal } from '@/components/ui';
@@ -21,17 +21,34 @@ type Props = {
 
 export function DockSettingsSheet({ visible, onClose }: Props) {
   const t = useTheme();
+  const { height: winHeight } = useWindowDimensions();
   const { dock, catalog, saveDock } = useDock();
   const [draft, setDraft] = useState<string[]>(() => [...dock]);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [prevVisible, setPrevVisible] = useState(visible);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (visible) {
       setDraft([...dock]);
       setStatusMsg('');
     }
-  }, [visible, dock]);
+  }
+
+  useEffect(() => {
+    if (!visible && closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, [visible]);
 
   const activeScreens = useMemo(() => draft.filter((id) => id !== 'more'), [draft]);
   const fullDraft = useMemo(() => normalizeDock(activeScreens), [activeScreens]);
@@ -91,6 +108,12 @@ export function DockSettingsSheet({ visible, onClose }: Props) {
       haptic.success();
       if (!res.synced) {
         setStatusMsg('Salvo neste aparelho (sem sincronia no momento).');
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => {
+          closeTimerRef.current = null;
+          onClose();
+        }, 1200);
+        return;
       }
       onClose();
     } finally {
@@ -99,11 +122,12 @@ export function DockSettingsSheet({ visible, onClose }: Props) {
   };
 
   const colorOf = (item: DockItemDef) => t[item.colorKey] || t.accent;
+  const scrollMaxHeight = Math.round(winHeight * 0.54);
 
   return (
     <SheetModal visible={visible} onClose={onClose} title="Personalizar barra inferior">
       <ScrollView
-        style={s.scroll}
+        style={[s.scroll, { maxHeight: scrollMaxHeight }]}
         contentContainerStyle={s.scrollContent}
         showsVerticalScrollIndicator={false}
       >
@@ -307,7 +331,7 @@ export function DockSettingsSheet({ visible, onClose }: Props) {
 
 const s = StyleSheet.create({
   scroll: {
-    maxHeight: 520,
+    flexShrink: 1,
   },
   scrollContent: {
     gap: 10,

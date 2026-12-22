@@ -1,5 +1,5 @@
 // Agendamentos: rotinas (cron, uma vez, webhook, watch), execuções, pausa/retoma, e seção avançada de workflows/briefing.
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -41,15 +41,31 @@ function Inner() {
   const [adv, setAdv] = useState(false);
   const [more, setMore] = useState(false);
   const [busy, run] = useAction(toast);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  const openAfterClose = useCallback((fn: () => void) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      fn();
+    }, 300);
+  }, []);
 
-  useEffect(() => { if (params.new) { setForm({}); router.setParams({ new: '' } as any); } }, [params.new]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!params.new) return;
+    const raf = requestAnimationFrame(() => {
+      router.setParams({ new: '' } as any);
+      setForm({});
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [params.new]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const all = sch.data || [];
+  const all = Array.isArray(sch.data) ? sch.data : [];
   const list = all.filter((x) => filter === 'all' || (filter === 'paused' ? x.paused : !x.paused));
   const vis = more ? list : list.slice(0, 30);
   const sel = all.find((x) => x.id === detailId);
-  const chatList = chats.data || [];
-  const botList = bots.data || [];
+  const chatList = Array.isArray(chats.data) ? chats.data : [];
+  const botList = Array.isArray(bots.data) ? bots.data : [];
 
   const removeSch = async (x: any) => {
     if (!(await confirmAsk('Remover agendamento?', `Remover #${x.id}?`, 'Remover'))) return;
@@ -151,7 +167,7 @@ function Inner() {
             <SegmentedControl options={FILTER_OPTIONS} value={filter} onChange={setFilter} />
           </View>
         )}
-        ListEmptyComponent={sch.data ? (<Text style={[ops.muted, { textAlign: 'center', marginTop: 24 }]}>Nenhum agendamento. Crie aqui ou peça no chat: "todo dia às 8h me mande…".</Text>) : undefined}
+        ListEmptyComponent={sch.data ? (<Text style={[ops.muted, { textAlign: 'center', marginTop: 24 }]}>Nenhum agendamento. Crie aqui ou peça no chat: “todo dia às 8h me mande…”.</Text>) : undefined}
         ListFooterComponent={(
           <View style={{ gap: 10, marginTop: 8 }}>
             {list.length > 30 ? <SmallBtn block label={more ? 'Mostrar menos' : `Ver todos (${list.length})`} onPress={() => setMore(!more)} /> : null}
@@ -181,6 +197,7 @@ function Inner() {
             {adv ? <WorkflowsAndBriefingSection chats={chatList} bots={botList} /> : null}
           </View>
         )}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 60 }}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={sch.refreshing} onRefresh={() => sch.refresh()} tintColor={t.accent} colors={[t.accent]} />}
@@ -205,9 +222,9 @@ function Inner() {
             </View>
             <MenuRow icon="flash-outline" label="Rodar agora" disabled={busy === 'run' + sel.id} onPress={() => run('run' + sel.id, () => schedApi.run(sel.id), 'Executando agora')} />
             <MenuRow icon={sel.paused ? 'play-outline' : 'pause-outline'} label={sel.paused ? 'Retomar' : 'Pausar'} onPress={() => togglePause(sel)} />
-            <MenuRow icon="time-outline" label="Execuções" onPress={() => { setDetailId(null); setRunsOf(sel); }} />
+            <MenuRow icon="time-outline" label="Execuções" onPress={() => { const x = sel; setDetailId(null); openAfterClose(() => setRunsOf(x)); }} />
             {sel.webhook && sel.hookToken ? <MenuRow icon="link-outline" label="Copiar URL do webhook" onPress={async () => { await Clipboard.setStringAsync(hookUrl(sel)); toast('Copiado'); }} /> : null}
-            <MenuRow icon="create-outline" label="Editar" onPress={() => { setDetailId(null); setForm(sel); }} />
+            <MenuRow icon="create-outline" label="Editar" onPress={() => { const x = sel; setDetailId(null); openAfterClose(() => setForm(x)); }} />
             <MenuRow danger icon="trash-outline" label="Remover" onPress={() => removeSch(sel)} />
           </>
         ) : null}

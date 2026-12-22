@@ -16,6 +16,7 @@ import type { SFSymbol } from 'sf-symbols-typescript';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic, type IoniconsName } from '@/components/glass';
 import { DraggableSheet } from '@/components/DraggableSheet';
+import { useInTab } from '@/components/TabScreenWrap';
 
 export type IconName = IoniconsName;
 
@@ -249,6 +250,9 @@ export function Sheet({
   visible,
   title,
   onClose,
+  beforeClose,
+  disableBodySwipe,
+  onDismiss,
   children,
   scroll = true,
   full = false,
@@ -257,6 +261,9 @@ export function Sheet({
   visible: boolean;
   title?: string;
   onClose: () => void;
+  beforeClose?: () => boolean | Promise<boolean>;
+  disableBodySwipe?: boolean;
+  onDismiss?: () => void;
   children: React.ReactNode;
   scroll?: boolean;
   full?: boolean;
@@ -267,6 +274,9 @@ export function Sheet({
       visible={visible}
       title={title}
       onClose={onClose}
+      beforeClose={beforeClose}
+      disableBodySwipe={disableBodySwipe}
+      onDismiss={onDismiss}
       scroll={scroll}
       full={full}
       fullHeight="88%"
@@ -449,6 +459,7 @@ export function ToastHost({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const n = useRef(0);
   const insets = useSafeAreaInsets();
+  const inTab = useInTab();
   const push = useCallback((text: string, kind: 'ok' | 'err' = 'ok', action?: ToastAction) => {
     const id = ++n.current;
     setItems((x) => [...x.slice(-2), { id, text, kind, action }]);
@@ -459,7 +470,7 @@ export function ToastHost({ children }: { children: React.ReactNode }) {
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <View pointerEvents="box-none" style={[k.toastWrap, { top: insets.top + 10 }]}>
+      <View pointerEvents="box-none" style={[k.toastWrap, { top: inTab ? 10 : insets.top + 10 }]}>
         {items.map((it) => (
           <GlassSurface
             key={it.id}

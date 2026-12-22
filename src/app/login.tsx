@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -57,9 +57,12 @@ export default function Login() {
   const [busyMode, setBusyMode] = useState<'google' | 'password' | null>(null);
   const [showPassword, setShowPassword] = useState(false);
 
+  const didInitUrl = useRef(Boolean(baseUrl));
   useEffect(() => {
-    if (baseUrl && !url) setUrl(baseUrl);
-  }, [baseUrl, url]);
+    if (didInitUrl.current || !baseUrl) return;
+    didInitUrl.current = true;
+    setUrl(baseUrl);
+  }, [baseUrl]);
 
   const busy = busyMode !== null;
   const hasUrl = url.trim().length > 0;

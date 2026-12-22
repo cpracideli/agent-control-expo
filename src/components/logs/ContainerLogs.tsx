@@ -4,6 +4,7 @@ import { FlatList, Platform, RefreshControl, StyleSheet, Switch, Text, View } fr
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
 import { File as FsFile, Paths } from 'expo-file-system';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/constants/theme';
 import { logLevel, logsApi } from '@/lib/logs/api';
 import { useLoad } from '@/lib/ops/util';
@@ -21,6 +22,7 @@ const LINE_OPTIONS: { value: string; label: string }[] = [
 export default function ContainerLogs() {
   const t = useTheme();
   const toast = useToast();
+  const insets = useSafeAreaInsets();
   const [lines, setLines] = useState(300);
   const [auto, setAuto] = useState(true);
   const [filter, setFilter] = useState('');
@@ -30,7 +32,7 @@ export default function ContainerLogs() {
   const d = logs.data;
   const text = String(typeof d === 'string' ? d : d?.logs ?? '');
   const rows = useMemo(() => {
-    const all = text.split('\n');
+    const all = text ? text.split('\n') : [];
     const f = filter.trim().toLowerCase();
     return f ? all.filter((l) => l.toLowerCase().includes(f)) : all;
   }, [text, filter]);
@@ -46,7 +48,7 @@ export default function ContainerLogs() {
       const file = new FsFile(Paths.cache, `agent-logs-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.log`);
       if (file.exists) file.delete();
       file.create();
-      file.write(shown);
+      await file.write(shown);
       if (await Sharing.isAvailableAsync()) {
         haptic.light();
         await Sharing.shareAsync(file.uri, { mimeType: 'text/plain', dialogTitle: 'Logs do agente' });
@@ -111,7 +113,7 @@ export default function ContainerLogs() {
         <ErrorLine error={logs.error} onRetry={() => logs.reload()} />
       </View>
 
-      <View style={[s.terminalWrap, { backgroundColor: termBg, borderColor: t.border }]}>
+      <View style={[s.terminalWrap, { backgroundColor: termBg, borderColor: t.border, marginBottom: Math.max(16, insets.bottom + 8) }]}>
         <FlatList
           ref={ref}
           data={rows}

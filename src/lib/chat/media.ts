@@ -31,6 +31,7 @@ type PlayState = { id: string; loading?: boolean; playing?: boolean; pos?: numbe
 let player: AudioPlayer | null = null;
 let state: PlayState = null;
 let rate = 1;
+let playSeq = 0;
 const subs = new Set<(s: PlayState) => void>();
 const notify = () => subs.forEach((fn) => fn(state));
 let sub: { remove: () => void } | null = null;
@@ -49,6 +50,7 @@ export function cycleRate() {
 }
 
 export function stopAudio() {
+  playSeq += 1;
   try { player?.pause(); } catch {}
   try { sub?.remove(); } catch {}
   try { player?.remove(); } catch {}
@@ -57,21 +59,32 @@ export function stopAudio() {
 
 export async function playUrl(id: string, uri: string) {
   stopAudio();
+  const mySeq = ++playSeq;
   state = { id, loading: true }; notify();
   try {
     await setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    if (mySeq !== playSeq) return;
     const p = createAudioPlayer({ uri, headers: authHeaders() });
+    if (mySeq !== playSeq) {
+      try { p.remove(); } catch {}
+      return;
+    }
     player = p;
-    sub = p.addListener('playbackStatusUpdate', (st) => {
-      if (player !== p) return;
-      if (st.didJustFinish) { stopAudio(); return; }
+    sub = p.addListener('playbackStatusUpdate', (st: any) => {
+      if (player !== p || mySeq !== playSeq) return;
+      if (st?.error) { stopAudio(); return; }
+      if (st?.didJustFinish) { stopAudio(); return; }
       state = { id, loading: !st.isLoaded, playing: st.playing, pos: st.currentTime, dur: st.duration };
       notify();
     });
     try { p.setPlaybackRate(rate); } catch {}
     p.play();
-  } catch {
-    state = null; notify();
+  } catch (e) {
+    if (mySeq === playSeq) {
+      state = null;
+      notify();
+    }
+    throw e;
   }
 }
 export function togglePause() {
@@ -84,13 +97,14 @@ export function seekTo(sec: number) { try { player?.seekTo(sec); } catch {} }
 export async function speak(id: string, chatId: string, file?: string) {
   if (state?.id === id) { stopAudio(); return; }
   stopAudio();
+  const mySeq = ++playSeq;
   state = { id, loading: true }; notify();
   try {
     const f = file || (await chatApi.tts(chatId, id)).file;
-    if (state?.id !== id) return;
+    if (mySeq !== playSeq || state?.id !== id) return;
     await playUrl(id, fileUrl(f));
-  } catch {
-    if (state?.id === id) { state = null; notify(); }
-    throw new Error('Não foi possível gerar o áudio');
+  } catch (e: any) {
+    if (mySeq === playSeq && state?.id === id) { state = null; notify(); }
+    throw e instanceof Error ? e : new Error('Não foi possível gerar o áudio');
   }
 }

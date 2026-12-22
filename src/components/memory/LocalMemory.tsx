@@ -1,5 +1,5 @@
 // Aba Memória interna: arquivos do Claude Code (MEMORY.md + um .md por fato) — listar, filtrar por área, ler, editar, criar e apagar.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic } from '@/components/glass';
@@ -22,7 +22,16 @@ export default function LocalMemory({ data, link, onLinkDone }: {
   const [open, setOpen] = useState<any>(null);
   const [editing, setEditing] = useState<any>(null);
   const [suggesting, setSuggesting] = useState<SuggestItem | null>(null);
-  const all: any[] = Array.isArray(data.data?.items) ? data.data.items : [];
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  const openAfterClose = useCallback((fn: () => void) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      fn();
+    }, 300);
+  }, []);
+  const all: any[] = useMemo(() => (Array.isArray(data.data?.items) ? data.data.items : []), [data.data]);
   const items = useMemo(() => all.filter((x) => (!area || x.area === area)
     && (!q || (x.name + ' ' + x.description + ' ' + x.body).toLowerCase().includes(q.toLowerCase()))), [all, area, q]);
 
@@ -41,11 +50,15 @@ export default function LocalMemory({ data, link, onLinkDone }: {
   // Deep link #/memory/local/<arquivo>
   useEffect(() => {
     if (!link || !data.data) return;
-    if (link.file) {
-      const found = all.find((x) => x.file === link.file);
-      if (found) setOpen(found); else toast('Nada por aqui.', 'err');
-    }
+    const file = link.file;
     onLinkDone();
+    if (!file) return;
+    const found = all.find((x) => x.file === file);
+    const raf = requestAnimationFrame(() => {
+      if (found) setOpen(found);
+      else toast('Nada por aqui.', 'err');
+    });
+    return () => cancelAnimationFrame(raf);
   }, [link, data.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const header = (
@@ -93,6 +106,7 @@ export default function LocalMemory({ data, link, onLinkDone }: {
           </Pressable>
         )}
         ListEmptyComponent={data.data ? <Text style={[ops.muted, { textAlign: 'center', marginTop: 20 }]}>Nada por aqui.</Text> : undefined}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 60 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -107,7 +121,7 @@ export default function LocalMemory({ data, link, onLinkDone }: {
         }
       />
       <Viewer
-        visible={Boolean(open) && !editing && !suggesting}
+        visible={Boolean(open)}
         title={open?.name || ''}
         body={open ? open.body || '' : null}
         meta={open ? (
@@ -117,8 +131,16 @@ export default function LocalMemory({ data, link, onLinkDone }: {
             {open.description ? <Text style={ops.muted}>{open.description}</Text> : null}
           </>
         ) : undefined}
-        onSuggest={open ? () => setSuggesting({ source: LOCAL_SOURCE, label: open.name, ref: open.file, content: open.raw || '' }) : undefined}
-        onEdit={open ? () => setEditing({ exists: true, file: open.file, raw: open.raw || '' }) : undefined}
+        onSuggest={open ? () => {
+          const item: SuggestItem = { source: LOCAL_SOURCE, label: open.name, ref: open.file, content: open.raw || '' };
+          setOpen(null);
+          openAfterClose(() => setSuggesting(item));
+        } : undefined}
+        onEdit={open ? () => {
+          const draft = { exists: true, file: open.file, raw: open.raw || '' };
+          setOpen(null);
+          openAfterClose(() => setEditing(draft));
+        } : undefined}
         onDelete={open ? () => del(open) : undefined}
         onClose={() => setOpen(null)}
       />

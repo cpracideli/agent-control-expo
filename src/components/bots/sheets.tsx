@@ -47,14 +47,17 @@ export function BotFormSheet({ initial, defaultBot, providers, mcpNames, onClose
   const [busy, run] = useAction(toast);
   const set = (k: string) => (v: any) => setF((c: any) => ({ ...c, [k]: v }));
 
-  const provs: any[] = providers?.providers || [];
+  const provs: any[] = Array.isArray(providers?.providers) ? providers.providers : [];
   const effProvider = f.provider || (!initial?.isDefault && defaultBot?.provider) || providers?.defaultProvider || 'claude';
   const agy = effProvider === 'antigravity';
   const ds = effProvider === 'deepseek';
   const prov = provs.find((p) => p.id === effProvider) || provs[0];
-  const agyModel = agy && prov?.models?.find((m: any) => m.id === f.agyModel);
+  const provModels: any[] = Array.isArray(prov?.models) ? prov.models : [];
+  const agyModel = agy && provModels.find((m: any) => m.id === f.agyModel);
   const dsModelVal = f.dsModel || f.model;
-  const efforts: string[] = agy ? (agyModel ? agyModel.efforts : []) : (prov?.efforts || []);
+  const efforts: string[] = agy
+    ? (Array.isArray(agyModel?.efforts) ? agyModel.efforts : [])
+    : (Array.isArray(prov?.efforts) ? prov.efforts : []);
   const limited = Array.isArray(f.mcp);
   const toggleMcp = (n: string) => setF((c: any) => ({ ...c, mcp: c.mcp.includes(n) ? c.mcp.filter((x: string) => x !== n) : [...c.mcp, n] }));
 
@@ -137,13 +140,14 @@ export function BotFormSheet({ initial, defaultBot, providers, mcpNames, onClose
       <View style={kitStyles.wrap}>
         <Chip label="herdar (padrão)" on={!f.provider} onPress={() => setF({ ...f, provider: '', model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '' })} />
         {provs.map((p) => (
-          <Chip
-            key={p.id}
-            leading={<ProvIcon id={p.id} size={13} />}
-            label={p.name + (p.installed ? '' : ' (não instalado)')}
-            on={f.provider === p.id}
-            onPress={() => p.installed && setF({ ...f, provider: p.id, model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '' })}
-          />
+          <View key={p.id} style={p.installed ? undefined : { opacity: 0.42 }} pointerEvents={p.installed ? 'auto' : 'none'}>
+            <Chip
+              leading={<ProvIcon id={p.id} size={13} />}
+              label={p.name + (p.installed ? '' : ' (não instalado)')}
+              on={f.provider === p.id}
+              onPress={p.installed ? () => setF({ ...f, provider: p.id, model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '' }) : undefined}
+            />
+          </View>
         ))}
       </View>
       <Label>Modelo</Label>
@@ -151,7 +155,7 @@ export function BotFormSheet({ initial, defaultBot, providers, mcpNames, onClose
         {(() => {
           const cur = agy ? f.agyModel : (ds ? dsModelVal : f.model);
           const pick = (v: string) => setF(agy ? { ...f, agyModel: v, agyEffort: '' } : ds ? { ...f, dsModel: v, model: v } : { ...f, model: v });
-          return [<Chip key="" label="herdar (padrão)" on={!cur} onPress={() => pick('')} />, ...(prov?.models || []).map((m: any) => <Chip key={m.id} label={m.label} on={cur === m.id} onPress={() => pick(m.id)} />)];
+          return [<Chip key="" label="herdar (padrão)" on={!cur} onPress={() => pick('')} />, ...provModels.map((m: any) => <Chip key={m.id} label={m.label} on={cur === m.id} onPress={() => pick(m.id)} />)];
         })()}
       </View>
       {efforts.length > 0 ? (
@@ -252,7 +256,7 @@ export function HistorySheet({ bot, onClose, onRestored }: { bot: any; onClose: 
   const ops = useOpsStyles();
   const toast = useToast();
   const [busy, run] = useAction(toast);
-  const list: any[] = (bot.history || []).slice().reverse();
+  const list: any[] = (Array.isArray(bot?.history) ? bot.history : []).slice().reverse();
   return (
     <Sheet visible full title={`Histórico de ${bot.name}`} onClose={onClose}>
       {!list.length ? <Text style={ops.muted}>Sem versões anteriores.</Text> : null}
@@ -281,7 +285,7 @@ export function TemplatesSheet({ onClose, onCreated }: { onClose: () => void; on
     <Sheet visible full title="Templates de Bots" onClose={onClose}>
       <ErrorLine error={tpls.error} onRetry={() => tpls.reload()} />
       <Text style={ops.muted}>Comece com bots prontos inspirados no Grok Bot. Cada template cria o bot, sua skill e rotina (pausada até você ativar).</Text>
-      {(tpls.data || []).map((tpl) => (
+      {(Array.isArray(tpls.data) ? tpls.data : []).map((tpl) => (
         <Card key={tpl.id}>
           <View style={kitStyles.row}>
             <BotAvatar bot={tpl} size={40} />

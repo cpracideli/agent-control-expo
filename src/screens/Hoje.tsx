@@ -2,12 +2,12 @@
 // Porte Liquid Glass iOS 26 de pages/Hoje.jsx (+ dados montados em pages/Command.jsx).
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { GlassPill } from '@/components/ui';
 import { ops } from '@/lib/ops/bridge';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { dur, sameDay, useBridgeEvents, useLoad, chatIdParam } from '@/lib/ops/util';
 import {
   Badge,
@@ -69,7 +69,7 @@ const ST_LABEL: Record<string, string> = {
 function HojeInner({ onOpenFlow }: { onOpenFlow?: (botId?: string) => void }) {
   const t = useTheme();
   const opsStyles = useOpsStyles();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const bots = useLoad(() => ops.bots(), [], 60000);
   const ov = useLoad(() => ops.overview(), [], 4000);
   const activity = useLoad(() => ops.activity(), [], 4000);
@@ -96,9 +96,9 @@ function HojeInner({ onOpenFlow }: { onOpenFlow?: (botId?: string) => void }) {
   };
   const [pulling, setPulling] = useState(false);
 
-  const taskList: any[] = Array.isArray(tasks.data) ? tasks.data : [];
-  const running: any[] = ov.data?.running || [];
-  const botList: any[] = Array.isArray(bots.data) ? bots.data : [];
+  const taskList: any[] = useMemo(() => (Array.isArray(tasks.data) ? tasks.data : []), [tasks.data]);
+  const running: any[] = useMemo(() => (Array.isArray(ov.data?.running) ? ov.data.running : []), [ov.data]);
+  const botList: any[] = useMemo(() => (Array.isArray(bots.data) ? bots.data : []), [bots.data]);
   const botsById = useMemo(() => Object.fromEntries(botList.map((b) => [b.id, b])), [botList]);
   const byBot = useMemo(() => {
     const chatById: Record<string, any> = {};
@@ -138,7 +138,7 @@ function HojeInner({ onOpenFlow }: { onOpenFlow?: (botId?: string) => void }) {
   const openFlow = (botId?: string) =>
     onOpenFlow
       ? onOpenFlow(botId)
-      : router.push({ pathname: '/command', params: { tab: 'flow', ...(botId ? { botId } : {}) } } as any);
+      : navigateScreen('command', { tab: 'flow', ...(botId ? { botId } : {}) });
 
   return (
     <Page
@@ -167,18 +167,18 @@ function HojeInner({ onOpenFlow }: { onOpenFlow?: (botId?: string) => void }) {
         <GlassPill
           label="Nova conversa"
           icon={{ sf: 'bubble.left.fill', fallback: 'chatbubble-outline', color: t.accent }}
-          onPress={() => router.push('/chat' as any)}
+          onPress={() => navigateScreen('chat')}
         />
         <GlassPill
           label="Action Inbox"
           icon={{ sf: 'tray.fill', fallback: 'file-tray-outline', color: pendingInboxCount ? t.danger : t.accent }}
           badge={pendingInboxCount || undefined}
-          onPress={() => router.push('/inbox' as any)}
+          onPress={() => navigateScreen('inbox')}
         />
         <GlassPill
           label="Board"
           icon={{ sf: 'checklist', fallback: 'checkbox-outline', color: t.ok }}
-          onPress={() => router.push('/board' as any)}
+          onPress={() => navigateScreen('board')}
         />
         <GlassPill
           label="Fluxo ao vivo"
@@ -211,19 +211,19 @@ function HojeInner({ onOpenFlow }: { onOpenFlow?: (botId?: string) => void }) {
             icon="chatbubble-outline"
             label="Converse com o agente"
             sub="Mesmo agente do WhatsApp, com as mesmas ferramentas e memória."
-            onPress={() => router.push('/chat' as any)}
+            onPress={() => navigateScreen('chat')}
           />
           <MenuRow
             icon="alarm-outline"
             label="Crie uma rotina"
             sub="Agende tarefas recorrentes ou para um horário."
-            onPress={() => router.push('/schedules' as any)}
+            onPress={() => navigateScreen('schedules')}
           />
           <MenuRow
             icon="albums-outline"
             label="Publique um mini-app"
             sub="Páginas HTML interativas com persistência."
-            onPress={() => router.push('/dashboards' as any)}
+            onPress={() => navigateScreen('dashboards')}
           />
         </Section>
       ) : null}
@@ -258,7 +258,7 @@ function HojeInner({ onOpenFlow }: { onOpenFlow?: (botId?: string) => void }) {
 // ---------- Aguardando sua decisão ----------
 function InboxBlock({ ld }: { ld: ReturnType<typeof useLoad<any>> }) {
   const opsStyles = useOpsStyles();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const [filter, setFilter] = useState('all');
   const [all, setAll] = useState(false);
   const data = ld.data && !Array.isArray(ld.data) ? ld.data : null;
@@ -286,7 +286,7 @@ function InboxBlock({ ld }: { ld: ReturnType<typeof useLoad<any>> }) {
         items.length > 0 || flows > 0 ? (
           <GlassPill
             label="Ver tudo"
-            onPress={() => router.push('/inbox' as any)}
+            onPress={() => navigateScreen('inbox')}
             style={{ minHeight: 32, paddingHorizontal: 11, paddingVertical: 5 }}
           />
         ) : undefined
@@ -356,17 +356,24 @@ function RunsBlock({
 }) {
   const t = useTheme();
   const opsStyles = useOpsStyles();
-  const router = useRouter();
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const x = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(x);
-  }, []);
-  if (loading) return <Skeleton rows={2} />;
+  const navigateScreen = useNavigateScreen();
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const activeBots = botList.filter((b) => byBot[b.id]);
-  for (const id of Object.keys(byBot)) if (!botsById[id]) activeBots.push({ id, name: id });
+  const activeBots = useMemo(() => {
+    const active = botList.filter((b) => byBot[b.id]);
+    for (const id of Object.keys(byBot)) if (!botsById[id]) active.push({ id, name: id });
+    return active;
+  }, [botList, botsById, byBot]);
+
   const n = activeBots.length;
+
+  useEffect(() => {
+    if (n <= 0) return;
+    const x = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(x);
+  }, [n]);
+
+  if (loading) return <Skeleton rows={2} />;
   const idleCount = Math.max(0, botList.length - activeBots.length);
   const failsToday = taskList.filter((tk) => tk.status === 'error' && sameDay(tk.doneAt)).length;
 
@@ -392,13 +399,13 @@ function RunsBlock({
           title="Nenhum bot executando agora"
           text={`${idleCount} bots ociosos e prontos para novas tarefas.`}
         >
-          <SmallBtn icon="chatbubble-outline" label="Nova conversa" onPress={() => router.push('/chat' as any)} />
+          <SmallBtn icon="chatbubble-outline" label="Nova conversa" onPress={() => navigateScreen('chat')} />
         </Empty>
       ) : (
         <View style={{ gap: 8 }}>
           {activeBots.map((b) => {
             const e = byBot[b.id];
-            const elapsed = Math.max(0, Date.now() - (e.run.started || Date.now()));
+            const elapsed = Math.max(0, nowMs - (e.run.started || nowMs));
             const ch = chatIdParam(e.run.chatId);
             return (
               <View
@@ -432,7 +439,7 @@ function RunsBlock({
                 {ch ? (
                   <SmallBtn
                     icon="chatbubble-ellipses-outline"
-                    onPress={() => router.push({ pathname: '/chat', params: { chat: ch } } as any)}
+                    onPress={() => navigateScreen('chat', { chat: ch })}
                   />
                 ) : null}
               </View>
@@ -445,7 +452,7 @@ function RunsBlock({
           <Text style={[opsStyles.muted, { flex: 1 }]}>
             +{idleCount} bots ociosos · {failsToday} {failsToday === 1 ? 'falha' : 'falhas'} hoje
           </Text>
-          <SmallBtn label="Ver todos" onPress={() => router.push('/bots' as any)} />
+          <SmallBtn label="Ver todos" onPress={() => navigateScreen('bots')} />
         </View>
       ) : null}
     </Section>
@@ -465,7 +472,7 @@ function rankTicket(tk: any) {
 function TicketsBlock({ ld, botsById }: { ld: ReturnType<typeof useLoad<any>>; botsById: Record<string, any> }) {
   const t = useTheme();
   const opsStyles = useOpsStyles();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const toast = useToast();
   const [busy, setBusy] = useState('');
   if (ld.loading && !ld.data) return <Skeleton rows={2} />;
@@ -479,7 +486,7 @@ function TicketsBlock({ ld, botsById }: { ld: ReturnType<typeof useLoad<any>>; b
   const shown = list.slice(0, 5);
   const open = (id: string) => {
     glassHaptic.selection();
-    router.push({ pathname: '/board', params: { ticket: id } } as any);
+    navigateScreen('board', { ticket: id });
   };
   return (
     <Section
@@ -489,7 +496,7 @@ function TicketsBlock({ ld, botsById }: { ld: ReturnType<typeof useLoad<any>>; b
       right={
         <GlassPill
           label="Abrir Board"
-          onPress={() => router.push('/board' as any)}
+          onPress={() => navigateScreen('board')}
           style={{ minHeight: 32, paddingHorizontal: 11, paddingVertical: 5 }}
         />
       }
@@ -502,7 +509,7 @@ function TicketsBlock({ ld, botsById }: { ld: ReturnType<typeof useLoad<any>>; b
           <SmallBtn
             icon="add"
             label="Nova tarefa"
-            onPress={() => router.push({ pathname: '/board', params: { new: '1' } } as any)}
+            onPress={() => navigateScreen('board', { new: '1' })}
           />
         </Empty>
       ) : (
@@ -567,7 +574,7 @@ function TicketsBlock({ ld, botsById }: { ld: ReturnType<typeof useLoad<any>>; b
             <SmallBtn
               block
               label={`Ver mais ${list.length - shown.length} no Board`}
-              onPress={() => router.push('/board' as any)}
+              onPress={() => navigateScreen('board')}
             />
           ) : null}
         </View>

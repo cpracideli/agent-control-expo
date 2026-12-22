@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -14,6 +13,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SFSymbol } from 'sf-symbols-typescript';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic, type IoniconsName } from '@/components/glass';
@@ -546,28 +546,40 @@ export function SegmentedControl<T extends string>({
 export function SheetModal({
   visible,
   onClose,
+  beforeClose,
+  disableBodySwipe,
+  onDismiss,
   title,
   children,
   style,
 }: {
   visible: boolean;
   onClose: () => void;
+  beforeClose?: () => boolean | Promise<boolean>;
+  disableBodySwipe?: boolean;
+  onDismiss?: () => void;
   title?: string;
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
+  const insets = useSafeAreaInsets();
+  const bottomPad = Math.min(Math.max(insets.bottom, 16), 34);
+
   return (
     <DraggableSheet
       visible={visible}
       onClose={onClose}
+      beforeClose={beforeClose}
+      disableBodySwipe={disableBodySwipe}
+      onDismiss={onDismiss}
       title={title}
       scroll={false}
       maxHeight="85%"
       borderRadius={30}
       closeSize={30}
       showCloseWithoutTitle
-      sheetStyle={[s.sheetCard, style]}
-      bodyStyle={s.sheetBody}
+      sheetStyle={style}
+      bodyStyle={[s.sheetBody, { flexShrink: 1, paddingBottom: bottomPad }]}
     >
       {children}
     </DraggableSheet>
@@ -763,9 +775,6 @@ const s = StyleSheet.create({
     bottom: 0,
     left: 0,
     backgroundColor: 'rgba(0,0,0,0.38)',
-  },
-  sheetCard: {
-    paddingBottom: Platform.OS === 'ios' ? 34 : 24,
   },
   sheetBody: {
     paddingHorizontal: 16,

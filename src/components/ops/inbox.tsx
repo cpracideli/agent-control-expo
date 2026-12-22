@@ -1,12 +1,12 @@
 // Cartões da Action Inbox: rascunhos assistidos, aprovações/nudges, tarefas em revisão e recibo de rascunho.
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
 import { useTheme, type ThemeColors } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { Card, Input } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { ops } from '@/lib/ops/bridge';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { dateTime, hhmm } from '@/lib/ops/util';
 import { Badge, Label, SmallBtn, confirmAsk, kitStyles, useOpsStyles, useToast, type Kind } from './kit';
 import DateTimeField from './DateTimeField';
@@ -207,16 +207,39 @@ export function DraftCard({
   const t = useTheme();
   const opsStyles = useOpsStyles();
   const toast = useToast();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(Boolean(startEditing));
+  const [prevStartEditing, setPrevStartEditing] = useState(Boolean(startEditing));
   const [to, setTo] = useState(d.to || '');
   const [subject, setSubject] = useState(d.subject || '');
   const [body, setBody] = useState(d.body || '');
   const [sched, setSched] = useState(d.scheduledAt || '');
   const [sending, setSending] = useState(false);
+  const [prevStatus, setPrevStatus] = useState(d.status);
   const [uncertain, setUncertain] = useState(Boolean(d.uncertain));
+  const [prevUncertain, setPrevUncertain] = useState(Boolean(d.uncertain));
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState('');
   const email = d.channel === 'email';
+
+  if (Boolean(startEditing) !== prevStartEditing) {
+    setPrevStartEditing(Boolean(startEditing));
+    if (startEditing) {
+      setTo(d.to || '');
+      setSubject(d.subject || '');
+      setBody(d.body || '');
+      setSched(d.scheduledAt || '');
+      setEditing(true);
+    }
+  }
+  if (d.status !== prevStatus) {
+    setPrevStatus(d.status);
+    if (d.status !== 'sending') setSending(false);
+  }
+  if (Boolean(d.uncertain) !== prevUncertain) {
+    setPrevUncertain(Boolean(d.uncertain));
+    if (d.uncertain) setUncertain(true);
+  }
+
   const isSending = sending || d.status === 'sending';
   const st = statusBadge(d, isSending);
 
@@ -227,13 +250,6 @@ export function DraftCard({
     setSched(d.scheduledAt || '');
     setEditing(true);
   };
-  useEffect(() => {
-    if (startEditing) open();
-  }, [startEditing]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (d.status !== 'sending') setSending(false);
-    if (d.uncertain) setUncertain(true);
-  }, [d.status, d.uncertain]);
 
   const approve = async (confirmResend = false) => {
     if (isSending && !confirmResend) return;
@@ -459,7 +475,7 @@ export function PromptApproval({ p, refresh }: { p: any; refresh: () => void }) 
   const t = useTheme();
   const opsStyles = useOpsStyles();
   const toast = useToast();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const [busy, setBusy] = useState('');
   const nudge = p.kind === 'nudge';
   const opts: string[] = (p.options || ['Aprovar', 'Cancelar'])
@@ -521,7 +537,7 @@ export function PromptApproval({ p, refresh }: { p: any; refresh: () => void }) 
         {chat ? (
           <SmallBtn
             icon="chatbubble-ellipses-outline"
-            onPress={() => router.push({ pathname: '/chat', params: { chat } } as any)}
+            onPress={() => navigateScreen('chat', { chat })}
           />
         ) : null}
       </View>
@@ -533,12 +549,12 @@ export function ReviewTicketRow({ tk, refresh, long }: { tk: any; refresh: () =>
   const t = useTheme();
   const opsStyles = useOpsStyles();
   const toast = useToast();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const [busy, setBusy] = useState(false);
   const resumable = tk.interrupted && !tk.running;
   const open = () => {
     glassHaptic.selection();
-    router.push({ pathname: '/board', params: { ticket: tk.id } } as any);
+    navigateScreen('board', { ticket: tk.id });
   };
   const bad = tk.interrupted || tk.status === 'blocked';
   return (

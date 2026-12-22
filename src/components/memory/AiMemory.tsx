@@ -1,5 +1,5 @@
 // Aba ai-memory: projetos, páginas (filtro por grupo + busca), leitura, edição, criação, exclusão e sugestão.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
@@ -23,14 +23,23 @@ export default function AiMemory({ link, onLinkDone }: { link: { project?: strin
   const [editing, setEditing] = useState<any>(null);
   const [suggesting, setSuggesting] = useState<SuggestItem | null>(null);
   const [pickProject, setPickProject] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  const openAfterClose = useCallback((fn: () => void) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      fn();
+    }, 300);
+  }, []);
 
-  const all = Array.isArray(pages.data) ? pages.data : [];
+  const all = useMemo(() => (Array.isArray(pages.data) ? pages.data : []), [pages.data]);
   const list = useMemo(() => all
     .filter((p) => group === 'all' || KIND_GROUP(p.kind) === group)
     .filter((p) => !q || (p.title + ' ' + p.path).toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || ''))), [all, group, q]);
   const counts = useMemo(() => all.reduce((a: Record<string, number>, p) => { const g = KIND_GROUP(p.kind); a[g] = (a[g] || 0) + 1; return a; }, {}), [all]);
-  const projList: any[] = projects.data?.projects || [{ project_name: 'workspace' }];
+  const projList: any[] = Array.isArray(projects.data?.projects) ? projects.data.projects : [{ project_name: 'workspace' }];
 
   const openPage = async (path: string, proj = project) => {
     setOpen({ path });
@@ -58,9 +67,13 @@ export default function AiMemory({ link, onLinkDone }: { link: { project?: strin
   useEffect(() => {
     if (!link) return;
     const proj = link.project || project;
-    if (link.project && link.project !== project) setProject(link.project);
-    if (link.path) openPage(link.path, proj);
+    const path = link.path;
     onLinkDone();
+    const raf = requestAnimationFrame(() => {
+      if (link.project && link.project !== project) setProject(link.project);
+      if (path) void openPage(path, proj);
+    });
+    return () => cancelAnimationFrame(raf);
   }, [link]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pg = open?.page;
@@ -122,6 +135,7 @@ export default function AiMemory({ link, onLinkDone }: { link: { project?: strin
           </Pressable>
         )}
         ListEmptyComponent={pages.data ? <Text style={[ops.muted, { textAlign: 'center', marginTop: 20 }]}>Nada por aqui.</Text> : undefined}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 60 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -150,7 +164,7 @@ export default function AiMemory({ link, onLinkDone }: { link: { project?: strin
       </Sheet>
 
       <Viewer
-        visible={Boolean(open) && !editing && !suggesting}
+        visible={Boolean(open)}
         title={pg?.title || open?.path || ''}
         body={pg ? pg.body_markdown || '' : null}
         meta={pg ? (
@@ -165,8 +179,16 @@ export default function AiMemory({ link, onLinkDone }: { link: { project?: strin
             <Text style={ops.muted}>Atualizada em {dateTime(pg.updated_at)}</Text>
           </>
         ) : undefined}
-        onSuggest={pg ? () => setSuggesting({ source: 'ai-memory', label: pg.title, ref: `${project} / ${pg.path}`, content: pg.body_markdown || '' }) : undefined}
-        onEdit={pg ? () => setEditing({ exists: true, path: pg.path, title: pg.title, kind: pg.kind, tier: pg.tier, pinned: pg.pinned, tags: (pg.frontmatter?.tags || []).join(', '), body: pg.body_markdown || '' }) : undefined}
+        onSuggest={pg ? () => {
+          const item: SuggestItem = { source: 'ai-memory', label: pg.title, ref: `${project} / ${pg.path}`, content: pg.body_markdown || '' };
+          setOpen(null);
+          openAfterClose(() => setSuggesting(item));
+        } : undefined}
+        onEdit={pg ? () => {
+          const draft = { exists: true, path: pg.path, title: pg.title, kind: pg.kind, tier: pg.tier, pinned: pg.pinned, tags: (pg.frontmatter?.tags || []).join(', '), body: pg.body_markdown || '' };
+          setOpen(null);
+          openAfterClose(() => setEditing(draft));
+        } : undefined}
         onDelete={pg ? () => del(pg) : undefined}
         onClose={() => setOpen(null)}
       />

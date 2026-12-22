@@ -2,12 +2,12 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { useRouter } from 'expo-router';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { Card } from '@/components/ui';
 import { projectsApi } from '@/lib/projects/api';
 import { projectBranch, projectRepoFullName, projectWorkdirDisplay } from '@/lib/projects/projects';
+import { useNavigateScreen } from '@/lib/ops/nav';
 import { ago, useLoad } from '@/lib/ops/util';
 import { Badge, ErrorLine, Label, MenuRow, Sheet, SmallBtn, haptic, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import BotAvatar from '@/components/ops/BotAvatar';
@@ -90,7 +90,7 @@ export function ProjectDetailSheet({ project, chats, botsById, onClose, onNewCha
   const t = useTheme();
   const ops = useOpsStyles();
   const toast = useToast();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const fullL = useLoad(() => projectsApi.get(project.id), [project.id]);
   const gitL = useLoad(() => projectsApi.gitStatus(project.id), [project.id]);
   const envL = useLoad(() => projectsApi.envs(project.id), [project.id]);
@@ -125,7 +125,7 @@ export function ProjectDetailSheet({ project, chats, botsById, onClose, onNewCha
             <Pressable
               key={c.id}
               style={[kitStyles.row, { paddingVertical: 4 }]}
-              onPress={() => { glassHaptic.selection(); onClose(); router.push({ pathname: '/chat', params: { chat: c.id.slice(4) } } as any); }}
+              onPress={() => { glassHaptic.selection(); onClose(); navigateScreen('chat', { chat: String(c.id || '').replace(/^web:/, '') }); }}
             >
               {bot ? <BotAvatar bot={bot} size={28} /> : <NativeIcon sf="bubble.left" fallback="chatbubble-outline" size={20} color={t.muted} />}
               <View style={{ flex: 1 }}>
@@ -210,7 +210,7 @@ export function ProjectDeleteSheet({ project, onClose, onDeleted }: { project: a
   };
   return (
     <Sheet visible title="Excluir projeto" onClose={onClose}>
-      <Text style={{ color: t.text, fontSize: 15, lineHeight: 21 }}>Excluir o projeto "{project.name}"? As {project.chatCount || 0} conversas vinculadas serão mantidas em Geral.</Text>
+      <Text style={{ color: t.text, fontSize: 15, lineHeight: 21 }}>Excluir o projeto “{project.name}”? As {project.chatCount || 0} conversas vinculadas serão mantidas em Geral.</Text>
       {project.canDeleteFiles === true ? (
         <View style={[s.danger, { borderColor: t.danger + '66', backgroundColor: t.danger + '14' }]}>
           <View style={kitStyles.row}>
@@ -252,7 +252,7 @@ export function ProjectContextSheet({ project, chat, onClose, onSwitchProject, o
   const t = useTheme();
   const ops = useOpsStyles();
   const toast = useToast();
-  const router = useRouter();
+  const navigateScreen = useNavigateScreen();
   const fullL = useLoad(() => projectsApi.get(project.id), [project.id]);
   const gitL = useLoad(() => projectsApi.gitStatus(project.id), [project.id]);
   const envL = useLoad(() => projectsApi.envs(project.id), [project.id]);
@@ -315,7 +315,7 @@ export function ProjectContextSheet({ project, chat, onClose, onSwitchProject, o
       <Group title="Opções">
         <MenuRow icon="swap-horizontal" label="Trocar projeto" onPress={() => { onClose(); onSwitchProject?.(); }} />
         {chat?.projectId ? <MenuRow icon="unlink-outline" label="Desvincular desta conversa" onPress={() => { onClose(); onUnlink?.(); }} /> : null}
-        <MenuRow icon="open-outline" label="Abrir detalhes do projeto" onPress={() => { onClose(); router.push({ pathname: '/projects', params: { project: p.id } } as any); }} />
+        <MenuRow icon="open-outline" label="Abrir detalhes do projeto" onPress={() => { onClose(); navigateScreen('projects', { project: p.id }); }} />
       </Group>
     </Sheet>
   );

@@ -115,6 +115,7 @@ export function CopilotBody({ cp }: { cp: any }) {
 export function OpencodeBody({ oc }: { oc: any }) {
   const t = useTheme();
   const s = useUsageStyles();
+  const [nowMs] = useState(() => Date.now());
   const m = oc.month || {};
   const hasActivity = (m.tokens || 0) > 0 || (m.runs || 0) > 0 || (m.messages || 0) > 0 || (m.cacheRead || 0) > 0;
   const isPaid = oc.plan === 'paid';
@@ -191,7 +192,7 @@ export function OpencodeBody({ oc }: { oc: any }) {
             const mEst = info.estimate;
             const limited =
               Boolean(info.rateLimited) ||
-              (mEst?.percent >= 100 && (!mEst.freesAt || new Date(mEst.freesAt).getTime() > Date.now()));
+              (mEst?.percent >= 100 && (!mEst.freesAt || new Date(mEst.freesAt).getTime() > nowMs));
             const parts: string[] = [];
             if (limited && mEst?.freesAt) parts.push(resetsIn(mEst.freesAt));
             else if (!limited && mEst?.percent != null) parts.push(`${Math.round(mEst.percent)}%`);
@@ -323,6 +324,16 @@ export function SpendingBody({
   const [limit, setLimit] = useState(String(spending?.monthlyLimitUsd ?? 0));
   const [alertUsd, setAlertUsd] = useState(String(spending?.taskAlertUsd ?? 5));
   const [pause, setPause] = useState(Boolean(spending?.pauseRoutinesOnLimit));
+  const spendingSyncKey = `${spending?.monthlyLimitUsd ?? 0}|${spending?.taskAlertUsd ?? 5}|${spending?.pauseRoutinesOnLimit ? 1 : 0}`;
+  const [prevSpendingKey, setPrevSpendingKey] = useState(spendingSyncKey);
+  if (spendingSyncKey !== prevSpendingKey) {
+    setPrevSpendingKey(spendingSyncKey);
+    if (!open) {
+      setLimit(String(spending?.monthlyLimitUsd ?? 0));
+      setAlertUsd(String(spending?.taskAlertUsd ?? 5));
+      setPause(Boolean(spending?.pauseRoutinesOnLimit));
+    }
+  }
   const [busy, run] = useAction(toast);
   const tasks = useLoad(() => usageApi.tasks(), [], 60000);
   const byBot = useMemo(() => {
@@ -330,14 +341,19 @@ export function SpendingBody({
     for (const item of Array.isArray(tasks.data) ? tasks.data : []) {
       const k = item.botName || item.bot || '—';
       const x = m.get(k) || { name: k, cost: 0, n: 0 };
-      x.cost += item.cost || 0;
+      const c = Number(item.cost);
+      x.cost += Number.isFinite(c) && c > 0 ? c : 0;
       x.n += 1;
       m.set(k, x);
     }
     return [...m.values()].filter((b) => b.cost > 0).sort((a, b) => b.cost - a.cost).slice(0, 8);
   }, [tasks.data]);
-  const lim = spending.monthlyLimitUsd || 0;
-  const pct = (v: number) => (lim > 0 ? Math.min(100, (v / lim) * 100) : 0);
+  const lim = Number(spending?.monthlyLimitUsd) || 0;
+  const pct = (v: unknown) => {
+    const n = Number(v);
+    if (lim <= 0 || !Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(100, (n / lim) * 100);
+  };
   const maxBot = Math.max(0.0001, ...byBot.map((b) => b.cost));
   const routines = (routineForecasts || []).filter((r) => r.projectedMonthlyUsd > 0);
   const num = (v: string) => Number(v.replace(',', '.')) || 0;

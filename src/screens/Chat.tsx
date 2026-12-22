@@ -22,18 +22,20 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
-  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { GlassPill } from '@/components/ui';
 import { ProvIcon } from '@/components/ProvIcon';
+import { useDock } from '@/lib/dock';
+import { hashToRoute, useNavigateScreen } from '@/lib/ops/nav';
 import { chatApi, eventsUrl, type Bot, type Chat, type Message } from '@/lib/chat/bridge';
 import { openSSE } from '@/lib/chat/sse';
 import { readUriBase64, speak, stopAudio } from '@/lib/chat/media';
@@ -69,17 +71,29 @@ function usePoll<T>(fn: (() => Promise<T>) | null, deps: unknown[], interval = 0
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const fnRef = useRef(fn);
-  fnRef.current = fn;
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    fnRef.current = fn;
+  });
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
   const reload = useCallback(async () => {
     if (!fnRef.current) return;
-    setLoading(true);
+    if (aliveRef.current) setLoading(true);
     try {
-      setData(await fnRef.current());
+      const next = await fnRef.current();
+      if (!aliveRef.current) return;
+      setData(next);
       setError('');
     } catch (e: any) {
+      if (!aliveRef.current) return;
       setError(e.message || 'Erro');
     } finally {
-      setLoading(false);
+      if (aliveRef.current) setLoading(false);
     }
   }, []);
   useEffect(() => {
@@ -133,6 +147,8 @@ function ChatInner() {
   const t = useTheme();
   const toast = useToast();
   const router = useRouter();
+  const navigateScreen = useNavigateScreen();
+  const { dock } = useDock();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ chat?: string; prefill?: string }>();
@@ -148,14 +164,16 @@ function ChatInner() {
   const skillsL = usePoll(() => chatApi.skills(), [], 60000);
   const settingsL = usePoll(() => chatApi.settings(), [], 60000);
   const projectsL = usePoll(() => chatApi.projects(), [], 30000);
-  const bots = botsL.data || [];
+  const bots = useMemo(() => (Array.isArray(botsL.data) ? botsL.data : []), [botsL.data]);
   const botsById = useMemo(() => Object.fromEntries(bots.map((b) => [b.id, b])) as Record<string, Bot>, [bots]);
   const webChats = useMemo(() => (chats.data || []).filter((c) => c.kind === 'web' || !c.kind), [chats.data]);
 
   const [current, setCurrent] = useState<string | null>(null);
   const [restored, setRestored] = useState(false);
   const currentRef = useRef(current);
-  currentRef.current = current;
+  useEffect(() => {
+    currentRef.current = current;
+  }, [current]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [chatInfo, setChatInfo] = useState<Chat | null>(null);
   const [live, setLive] = useState<Live | null>(null);
@@ -192,7 +210,7 @@ function ChatInner() {
       ? Math.max(insets.bottom, 8)
       : Platform.OS === 'ios'
         ? Math.max(insets.bottom, 84) + 8
-        : Math.max(insets.bottom, 64) + 8;
+        : Math.max(insets.bottom, 8);
 
   // UI
   const [showList, setShowList] = useState(false);
@@ -237,20 +255,13 @@ function ChatInner() {
     if (!on) stopAudio();
   };
   const speakRef = useRef({ voiceMode, lastVoice: false });
-  speakRef.current.voiceMode = voiceMode;
-
-  // deep link: /chat?chat=ID&prefill=texto (ex.: Skills › Usar no chat)
   useEffect(() => {
-    if (params.chat) {
-      const id = String(params.chat);
-      switchChat(id.startsWith('web:') ? id : 'web:' + id);
-    }
-    if (params.prefill) setText(String(params.prefill));
-  }, [params.chat, params.prefill]); // eslint-disable-line react-hooks/exhaustive-deps
+    speakRef.current.voiceMode = voiceMode;
+  }, [voiceMode]);
 
   // ---------- rascunhos vazios (apaga conversa nova sem mensagens ao sair dela) ----------
   const emptyDrafts = useRef(new Set<string>());
-  const discardEmptyDraft = (id: string | null) => {
+  const discardEmptyDraft = useCallback((id: string | null) => {
     if (!id || !emptyDrafts.current.delete(id)) return;
     chatApi
       .messages(id)
@@ -262,33 +273,50 @@ function ChatInner() {
       })
       .then(() => chats.reload())
       .catch(() => {});
-  };
+  }, [chats]);
   const sendingChat = useRef<string | null>(null);
-  const switchChat = (id: string | null) => {
+  const switchChat = useCallback((id: string | null) => {
     if (currentRef.current && currentRef.current !== id && sendingChat.current !== currentRef.current) {
       discardEmptyDraft(currentRef.current);
     }
     setCurrent(id);
     if (id) AsyncStorage.setItem(LAST_CHAT_KEY, id);
-  };
+  }, [discardEmptyDraft]);
   const select = (id: string) => {
     glassHaptic.selection();
     switchChat(id);
     setShowList(false);
   };
 
+  // deep link: /chat?chat=ID&prefill=texto (ex.: Skills › Usar no chat)
+  useEffect(() => {
+    if (!params.chat && !params.prefill) return;
+    const chatParam = params.chat ? String(params.chat) : '';
+    const prefillParam = params.prefill ? String(params.prefill) : '';
+    const raf = requestAnimationFrame(() => {
+      router.setParams({ chat: '', prefill: '' } as any);
+      if (chatParam) switchChat(chatParam.startsWith('web:') ? chatParam : 'web:' + chatParam);
+      if (prefillParam) setText(prefillParam);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [params.chat, params.prefill, router, switchChat]);
+
   // seleciona a primeira conversa se nenhuma (ou uma apagada) estiver aberta
   useEffect(() => {
     if (!restored || chats.loading || !chats.data) return;
     if (!webChats.length) {
-      if (current) setCurrent(null);
-      return;
+      if (!current) return;
+      const raf = requestAnimationFrame(() => setCurrent(null));
+      return () => cancelAnimationFrame(raf);
     }
     if (!current || !webChats.some((c) => c.id === current)) {
       if (current && emptyDrafts.current.has(current)) return;
-      switchChat(webChats.filter((c) => !c.archived)[0]?.id || webChats[0].id);
+      const nextId = webChats.filter((c) => !c.archived)[0]?.id || webChats[0].id;
+      const raf = requestAnimationFrame(() => switchChat(nextId));
+      return () => cancelAnimationFrame(raf);
     }
-  }, [webChats, current, restored, chats.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+    return undefined;
+  }, [webChats, current, restored, chats.loading, chats.data, switchChat]);
 
   // ---------- título automático ----------
   const titleReq = useRef(new Set<string>());
@@ -352,24 +380,34 @@ function ChatInner() {
   };
 
   useEffect(() => {
+    let cancelled = false;
     if (!current) {
-      setMessages([]);
-      setChatInfo(null);
-      setLive(null);
-      return undefined;
+      const raf = requestAnimationFrame(() => {
+        if (cancelled) return;
+        setMessages([]);
+        setChatInfo(null);
+        setLive(null);
+      });
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(raf);
+      };
     }
     const id = current;
     const cached = msgCache.get(id);
-    setMessages(cached?.messages || []);
-    setChatInfo(cached?.chat || null);
-    setLive(null);
-    setLoadErr('');
-    setQueuedAhead(0);
-    setMsgSearch('');
-    setMsgSearchOpen(false);
-    setAtBottom(true);
-    setLoadingMsgs(!cached);
-    loadMessages(id);
+    const raf = requestAnimationFrame(() => {
+      if (cancelled || currentRef.current !== id) return;
+      setMessages(cached?.messages || []);
+      setChatInfo(cached?.chat || null);
+      setLive(null);
+      setLoadErr('');
+      setQueuedAhead(0);
+      setMsgSearch('');
+      setMsgSearchOpen(false);
+      setAtBottom(true);
+      setLoadingMsgs(!cached);
+      void loadMessages(id);
+    });
 
     const sse = openSSE(eventsUrl(id), (ev) => {
       if (currentRef.current !== id) return;
@@ -501,7 +539,11 @@ function ChatInner() {
         default:
       }
     });
-    return () => sse.close();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      sse.close();
+    };
   }, [current]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // voltar ao app: recarrega histórico e lista
@@ -538,9 +580,14 @@ function ChatInner() {
   const ml = modelLabel(info, providers.data);
   const autoMode = autoModeStatus(info, activeBot, settingsL.data?.routing);
   const autoOn = autoMode.on && !autoMode.locked;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
   const activeLimit = useMemo(
-    () => getProviderLimitStatus(usage.data, info, providers.data, Date.now()),
-    [usage.data, info, providers.data],
+    () => getProviderLimitStatus(usage.data, info, providers.data, nowMs),
+    [usage.data, info, providers.data, nowMs],
   );
   const unreadOthers = webChats.filter(
     (c) => c.id !== current && !c.archived && (c.unread || c.pendingPrompt),
@@ -777,10 +824,12 @@ function ChatInner() {
 
   const openTraces = (traceId = '') => {
     if (!current) return;
-    router.push({
-      pathname: '/command',
-      params: { tab: 'flow', chat: current, scope: traceId ? 'run' : 'chat', ...(traceId ? { trace: traceId } : {}) },
-    } as any);
+    navigateScreen('command', {
+      tab: 'flow',
+      chat: current,
+      scope: traceId ? 'run' : 'chat',
+      ...(traceId ? { trace: traceId } : {}),
+    });
   };
 
   const refreshLimit = async () => {
@@ -802,45 +851,47 @@ function ChatInner() {
   };
 
   const latest = useRef<MsgActions>(null as any);
-  latest.current = {
-    resend: (txt) => {
-      setText(txt);
-      composer.current?.focus();
-    },
-    quote: (txt) => {
-      const snip = txt
-        .trim()
-        .split('\n')
-        .slice(0, 3)
-        .map((l) => '> ' + l)
-        .join('\n');
-      setText((p) => (p ? p + '\n' : '') + snip + '\n\n');
-      composer.current?.focus();
-    },
-    fork: async (m) => {
-      if (!current) return;
-      try {
-        const r = await chatApi.forkChat(current, { upToMessageId: m.id });
-        if (r?.chat?.id) {
-          toast('Conversa ramificada (Fork)');
-          await chats.reload();
-          select(r.chat.id);
+  useEffect(() => {
+    latest.current = {
+      resend: (txt) => {
+        setText(txt);
+        composer.current?.focus();
+      },
+      quote: (txt) => {
+        const snip = txt
+          .trim()
+          .split('\n')
+          .slice(0, 3)
+          .map((l) => '> ' + l)
+          .join('\n');
+        setText((p) => (p ? p + '\n' : '') + snip + '\n\n');
+        composer.current?.focus();
+      },
+      fork: async (m) => {
+        if (!current) return;
+        try {
+          const r = await chatApi.forkChat(current, { upToMessageId: m.id });
+          if (r?.chat?.id) {
+            toast('Conversa ramificada (Fork)');
+            await chats.reload();
+            select(r.chat.id);
+          }
+        } catch (e: any) {
+          toast(e.message || 'Falha ao ramificar', 'err');
         }
-      } catch (e: any) {
-        toast(e.message || 'Falha ao ramificar', 'err');
-      }
-    },
-    correct: (m) => setCorrectMsg(m),
-    retry: (txt) => {
-      send(null, txt);
-    },
-    trace: (tid) => openTraces(tid),
-    capture: (kind, m) => setCapture({ kind, m }),
-    updateCard: (id, card) =>
-      setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, meta: { ...(x.meta || {}), card } } : x))),
-    menu: (title, items) => setMenu({ title, items }),
-    selectText: (txt) => setSelText(txt),
-  };
+      },
+      correct: (m) => setCorrectMsg(m),
+      retry: (txt) => {
+        send(null, txt);
+      },
+      trace: (tid) => openTraces(tid),
+      capture: (kind, m) => setCapture({ kind, m }),
+      updateCard: (id, card) =>
+        setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, meta: { ...(x.meta || {}), card } } : x))),
+      menu: (title, items) => setMenu({ title, items }),
+      selectText: (txt) => setSelText(txt),
+    };
+  });
 
   const actions = useMemo<MsgActions>(
     () => ({
@@ -895,7 +946,7 @@ function ChatInner() {
       onPress: () => setMoveChat(info),
     },
     { icon: 'arrow-undo-outline', label: 'Checkpoints e desfazer', onPress: () => setUndoOpen(true) },
-    { icon: 'desktop-outline', label: 'Abrir Computador ao Vivo', onPress: () => router.push('/computer' as any) },
+    { icon: 'desktop-outline', label: 'Abrir Computador ao Vivo', onPress: () => navigateScreen('computer') },
     info && { icon: 'trash-outline', label: 'Apagar conversa', danger: true, onPress: () => remove(info) },
   ];
 
@@ -904,15 +955,17 @@ function ChatInner() {
     if (b !== atBottom) setAtBottom(b);
   };
 
+  const projectName = activeProject?.name;
+  const botName = activeBot?.name;
   const pillSub = useMemo(() => {
     if (live) return 'trabalhando…';
     const parts: string[] = [];
     if (autoOn) parts.push('Auto');
     if (ml?.name) parts.push(ml.name);
     if (!autoOn && ml?.effort) parts.push(ml.effort);
-    if (activeProject?.name) parts.push(activeProject.name);
-    return parts.join(' · ') || activeBot?.name || 'Agent';
-  }, [live, autoOn, ml, activeProject?.name, activeBot?.name]);
+    if (projectName) parts.push(projectName);
+    return parts.join(' · ') || botName || 'Agent';
+  }, [live, autoOn, ml, projectName, botName]);
 
   // ---------- gestos nativos para abrir menus ----------
   const anyModalOpen = Boolean(
@@ -949,21 +1002,20 @@ function ChatInner() {
     setShowModel(true);
   }, [info]);
 
-  const chatSwipeGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .enabled(!anyModalOpen)
-        .activeOffsetX([-28, 28])
-        .failOffsetY([-18, 18])
-        .onEnd((e) => {
-          if (e.translationX > 56 || e.velocityX > 550) {
-            runOnJS(openConversationsByGesture)();
-          } else if (e.translationX < -56 || e.velocityX < -550) {
-            runOnJS(openMoreByGesture)();
-          }
-        }),
-    [anyModalOpen, openConversationsByGesture, openMoreByGesture],
-  );
+  const chatSwipeGesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .enabled(!anyModalOpen)
+      .activeOffsetX([-42, 42])
+      .failOffsetY([-12, 12])
+      .onEnd((e) => {
+        if (e.translationX > 56 || e.velocityX > 550) {
+          scheduleOnRN(openConversationsByGesture);
+        } else if (e.translationX < -56 || e.velocityX < -550) {
+          scheduleOnRN(openMoreByGesture);
+        }
+      });
+    return Gesture.Simultaneous(pan, Gesture.Native());
+  }, [anyModalOpen, openConversationsByGesture, openMoreByGesture]);
 
   const headerPullGesture = useMemo(
     () =>
@@ -973,34 +1025,38 @@ function ChatInner() {
         .failOffsetX([-20, 20])
         .onBegin(() => {
           cancelAnimation(pillPullY);
-          pillDidEnd.value = false;
+          pillDidEnd.set(false);
         })
         .onUpdate((e) => {
           const dy = e.translationY;
-          pillPullY.value = dy > 0 ? Math.min(dy * 0.32, 18) : dy * 0.08;
+          pillPullY.set(dy > 0 ? Math.min(dy * 0.32, 18) : dy * 0.08);
         })
         .onEnd((e) => {
-          pillDidEnd.value = true;
+          pillDidEnd.set(true);
           const shouldOpen = e.translationY > 36 || e.velocityY > 400;
-          pillPullY.value = reducedMotion
-            ? withTiming(0, { duration: 120 })
-            : withSpring(0, { damping: 22, stiffness: 360, mass: 0.7 });
+          pillPullY.set(
+            reducedMotion
+              ? withTiming(0, { duration: 120 })
+              : withSpring(0, { damping: 22, stiffness: 360, mass: 0.7 }),
+          );
           if (shouldOpen) {
-            runOnJS(openModelByGesture)();
+            scheduleOnRN(openModelByGesture);
           }
         })
         .onFinalize(() => {
-          if (!pillDidEnd.value && pillPullY.value !== 0) {
-            pillPullY.value = reducedMotion
-              ? withTiming(0, { duration: 120 })
-              : withSpring(0, { damping: 22, stiffness: 360, mass: 0.7 });
+          if (!pillDidEnd.get() && pillPullY.get() !== 0) {
+            pillPullY.set(
+              reducedMotion
+                ? withTiming(0, { duration: 120 })
+                : withSpring(0, { damping: 22, stiffness: 360, mass: 0.7 }),
+            );
           }
         }),
     [anyModalOpen, info, openModelByGesture, pillDidEnd, pillPullY, reducedMotion],
   );
 
   const pillPullStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: pillPullY.value }],
+    transform: [{ translateY: pillPullY.get() }],
   }));
 
   // ---------- render ----------
@@ -1516,7 +1572,11 @@ function ChatInner() {
           chat={info}
           bots={bots}
           onClose={() => setCapture(null)}
-          onOpen={(r) => router.push(r as any)}
+          onOpen={(r) => {
+            const href = hashToRoute(r, dock);
+            if (href) router.push(href);
+            else navigateScreen(r.replace(/^\/+/, ''));
+          }}
         />
       ) : null}
       {selText ? <SelectTextSheet text={selText} onClose={() => setSelText('')} /> : null}

@@ -30,7 +30,7 @@ export default function VaultTab() {
   const [selected, setSelected] = useState<any>(null);
   const [busy, run] = useAction(toast);
   const set = (k: keyof typeof EMPTY) => (v: string) => setForm((c) => ({ ...c, [k]: v }));
-  const list = sec.data || [];
+  const list = Array.isArray(sec.data) ? sec.data : [];
 
   const save = async () => {
     const r = await run('add', () => vaultApi.addSecret(form), 'Credencial salva no cofre');
@@ -96,6 +96,7 @@ export default function VaultTab() {
       <FlatList
         data={list}
         keyExtractor={(item) => item.name}
+        contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={st.listContent}
         keyboardShouldPersistTaps="handled"
         refreshControl={
@@ -214,7 +215,7 @@ export default function VaultTab() {
           ))}
         </View>
         <Label>Escopo</Label>
-        <BotPicker bots={bots.data || []} value={form.scope} onChange={set('scope')} label="Escopo" emptyLabel="Todos os bots" emptyValue="global" />
+        <BotPicker bots={Array.isArray(bots.data) ? bots.data : []} value={form.scope} onChange={set('scope')} label="Escopo" emptyLabel="Todos os bots" emptyValue="global" />
         {form.kind === 'login' ? (
           <>
             {field('domain', 'Domínio do site', 'https://exemplo.com')}

@@ -52,6 +52,7 @@ export const when = (iso: string) => { const d = new Date(iso); return `${p2(d.g
 export function resetsIn(iso?: string) {
   if (!iso) return '';
   const ms = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(ms)) return '';
   if (ms <= 0) return 'renovando agora';
   const mins = Math.max(1, Math.round(ms / 60000)), h = Math.floor(mins / 60), m = mins % 60;
   if (ms < 24 * 3600000) return 'renova em ' + (h ? `${h} h ${p2(m)} min` : `${m} min`);

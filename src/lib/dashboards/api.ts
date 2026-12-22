@@ -9,7 +9,19 @@ export type PageItem = {
 };
 
 export const pagesApi = {
-  list: () => get<PageItem[]>('/bridge/pages'),
+  list: async (): Promise<PageItem[]> => {
+    const raw = await get<PageItem[]>('/bridge/pages');
+    if (!Array.isArray(raw)) return [];
+    // Descarta html bruto e history[].html da listagem (pode passar de 2-3 MB) — PageForm/PageHistorySheet buscam pagesApi.get(id).
+    return raw.map((p) => {
+      if (!p || typeof p !== 'object') return p;
+      const { html: _html, history, ...rest } = p;
+      return {
+        ...rest,
+        history: Array.isArray(history) ? history.map((h) => ({ at: h?.at || '', title: h?.title })) : [],
+      };
+    });
+  },
   get: (id: string) => get<PageItem>('/bridge/pages/' + enc(id)),
   add: (b: any) => post<PageItem>('/bridge/pages', b),
   patch: (id: string, b: any) => patch<PageItem>('/bridge/pages/' + enc(id), b),
