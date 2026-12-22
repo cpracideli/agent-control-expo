@@ -210,12 +210,14 @@ export function Chip({
   onPress,
   icon,
   sf,
+  leading,
 }: {
   label: string;
   on?: boolean;
   onPress?: () => void;
   icon?: IconName;
   sf?: SFSymbol;
+  leading?: React.ReactNode;
 }) {
   const t = useTheme();
   return (
@@ -233,7 +235,9 @@ export function Chip({
         },
       ]}
     >
-      {icon ? (
+      {leading ? (
+        leading
+      ) : icon ? (
         <NativeIcon
           sf={sf || iconToSf(icon)}
           fallback={icon}
@@ -315,6 +319,7 @@ export function Label({ children }: { children: React.ReactNode }) {
 export function Section({
   icon,
   sf,
+  leading,
   title,
   count,
   countKind,
@@ -325,6 +330,7 @@ export function Section({
 }: {
   icon?: IconName;
   sf?: SFSymbol;
+  leading?: React.ReactNode;
   title: string;
   count?: number | string;
   countKind?: Kind;
@@ -347,7 +353,9 @@ export function Section({
       ]}
     >
       <View style={k.sectionHead}>
-        {icon ? (
+        {leading ? (
+          <View style={[k.secIc, { backgroundColor: t.sunken }]}>{leading}</View>
+        ) : icon ? (
           <View style={[k.secIc, { backgroundColor: t.accent + '1a' }]}>
             <NativeIcon sf={sf || iconToSf(icon)} fallback={icon} size={15} color={t.accent} weight="semibold" />
           </View>

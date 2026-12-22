@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   AppState,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -22,6 +23,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { GlassPill } from '@/components/ui';
+import { ProvIcon } from '@/components/ProvIcon';
 import { chatApi, eventsUrl, type Bot, type Chat, type Message } from '@/lib/chat/bridge';
 import { openSSE } from '@/lib/chat/sse';
 import { readUriBase64, speak, stopAudio } from '@/lib/chat/media';
@@ -157,6 +159,28 @@ function ChatInner() {
   const composer = useRef<ComposerHandle>(null);
   const listRef = useRef<FlatList<Message>>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [kbOpen, setKbOpen] = useState(false);
+
+  useEffect(() => {
+    const showEv = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEv = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const s1 = Keyboard.addListener(showEv, () => setKbOpen(true));
+    const s2 = Keyboard.addListener(hideEv, () => setKbOpen(false));
+    const s3 = Platform.OS === 'ios' ? Keyboard.addListener('keyboardDidShow', () => setKbOpen(true)) : null;
+    const s4 = Platform.OS === 'ios' ? Keyboard.addListener('keyboardDidHide', () => setKbOpen(false)) : null;
+    return () => {
+      s1.remove();
+      s2.remove();
+      s3?.remove();
+      s4?.remove();
+    };
+  }, []);
+
+  const composerBottomPad = kbOpen
+    ? 8
+    : Platform.OS === 'web'
+      ? Math.max(insets.bottom, 8)
+      : insets.bottom + (Platform.OS === 'ios' ? 76 : 64);
 
   // UI
   const [showList, setShowList] = useState(false);
@@ -938,6 +962,7 @@ function ChatInner() {
               { backgroundColor: activeLimit ? t.danger : live ? t.warn : t.ok },
             ]}
           />
+          <ProvIcon id={info?.provider || providers.data?.defaultProvider || 'claude'} size={15} />
           <View style={s.pillTxt}>
             <Text style={[s.headTitle, { color: t.text }]} numberOfLines={1}>
               {info?.title || activeBot?.name || 'Chat'}
@@ -1090,7 +1115,10 @@ function ChatInner() {
   return (
     <View style={[s.root, { backgroundColor: t.bg }]}>
       {header}
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
         {msgSearchOpen ? (
           <View style={[s.searchBar, { backgroundColor: t.sunken, borderColor: t.border }]}>
             <NativeIcon sf="magnifyingglass" fallback="search" size={15} color={t.muted} />
@@ -1184,7 +1212,11 @@ function ChatInner() {
           <Pressable
             style={({ pressed }) => [
               s.toBottomWrap,
-              { opacity: pressed ? 0.8 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] },
+              {
+                bottom: composerBottomPad + 72,
+                opacity: pressed ? 0.8 : 1,
+                transform: [{ scale: pressed ? 0.94 : 1 }],
+              },
             ]}
             onPress={() => {
               glassHaptic.light();
@@ -1199,7 +1231,7 @@ function ChatInner() {
           </Pressable>
         ) : null}
 
-        <View style={{ paddingBottom: Math.max(insets.bottom > 0 ? 4 : 8, 6) }}>
+        <View style={{ paddingBottom: composerBottomPad }}>
           {queuedAhead > 0 ? (
             <View style={{ alignItems: 'center', marginBottom: 4 }}>
               <Badge kind="warn">{queuedAhead} na fila aguardando</Badge>

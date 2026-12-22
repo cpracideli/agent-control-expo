@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Tabs, useRouter } from 'expo-router';
+import { Tabs, useRouter, useSegments } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { useTheme } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
+import { DOCK_BY_ID, DOCK_CATALOG, useDock } from '@/lib/dock';
 import { get } from '@/lib/api';
 import { NativeIcon, haptic } from '@/components/glass';
 
@@ -133,7 +134,15 @@ function RunningBottomAccessory({ running }: { running: RunningItem[] }) {
   );
 }
 
-function WebTabsLayout({ boardCount }: { boardCount: number }) {
+function WebTabsLayout({
+  boardCount,
+  orderedIds,
+  visibleSet,
+}: {
+  boardCount: number;
+  orderedIds: string[];
+  visibleSet: Set<string>;
+}) {
   const t = useTheme();
   const webGlass = {
     backdropFilter: 'blur(24px) saturate(185%)',
@@ -171,43 +180,34 @@ function WebTabsLayout({ boardCount }: { boardCount: number }) {
         ],
       }}
     >
-      <Tabs.Screen
-        name="chat"
-        options={{
-          title: 'Chat',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? 'chatbubbles' : 'chatbubbles-outline'} size={size} color={(color ?? t.muted) as string} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="hoje"
-        options={{
-          title: 'Hoje',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? 'sunny' : 'sunny-outline'} size={size} color={(color ?? t.muted) as string} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="board"
-        options={{
-          title: 'Board',
-          tabBarBadge: boardCount > 0 ? (boardCount > 99 ? '99+' : boardCount) : undefined,
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? 'albums' : 'albums-outline'} size={size} color={(color ?? t.muted) as string} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="more"
-        options={{
-          title: 'Mais',
-          tabBarIcon: ({ color, size, focused }) => (
-            <Ionicons name={focused ? 'grid' : 'grid-outline'} size={size} color={(color ?? t.muted) as string} />
-          ),
-        }}
-      />
+      {orderedIds.map((id) => {
+        const def = DOCK_BY_ID[id];
+        if (!def) return null;
+        const isVisible = visibleSet.has(id);
+        return (
+          <Tabs.Screen
+            key={id}
+            name={id}
+            options={{
+              title: def.shortTitle,
+              href: isVisible ? undefined : null,
+              tabBarBadge:
+                id === 'board' && boardCount > 0
+                  ? boardCount > 99
+                    ? '99+'
+                    : boardCount
+                  : undefined,
+              tabBarIcon: ({ color, size, focused }) => (
+                <Ionicons
+                  name={(focused ? def.fallback : def.fallbackOutline) as any}
+                  size={size}
+                  color={(color ?? t.muted) as string}
+                />
+              ),
+            }}
+          />
+        );
+      })}
     </Tabs>
   );
 }
@@ -215,10 +215,28 @@ function WebTabsLayout({ boardCount }: { boardCount: number }) {
 export default function TabsLayout() {
   const t = useTheme();
   const { authed } = useAuth();
+  const { dock } = useDock();
+  const segments = useSegments();
   const { boardCount, running } = useTabLiveStatus(authed);
 
+  const visibleSet = useMemo(() => new Set(dock), [dock]);
+  // Abas visíveis na ordem exata escolhida pelo usuário (com 'more' ao final), seguidas pelas demais ocultas.
+  const orderedIds = useMemo(() => {
+    const rest = DOCK_CATALOG.map((item) => item.id).filter((id) => !visibleSet.has(id));
+    return [...dock, ...rest];
+  }, [dock, visibleSet]);
+
+  // Não renderizar BottomAccessory no Chat para evitar sobreposição dupla com o Composer.
+  const inChat = (segments as string[]).includes('chat');
+
   if (Platform.OS === 'web') {
-    return <WebTabsLayout boardCount={boardCount} />;
+    return (
+      <WebTabsLayout
+        boardCount={boardCount}
+        orderedIds={orderedIds}
+        visibleSet={visibleSet}
+      />
+    );
   }
 
   const badgeText = boardCount > 0 ? (boardCount > 99 ? '99+' : String(boardCount)) : undefined;
@@ -235,40 +253,25 @@ export default function TabsLayout() {
       }}
       badgeBackgroundColor={t.danger}
     >
-      <NativeTabs.Trigger name="chat">
-        <NativeTabs.Trigger.Label>Chat</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf="bubble.left.and.bubble.right.fill"
-          src={<NativeTabs.Trigger.VectorIcon family={Ionicons} name="chatbubbles" />}
-        />
-      </NativeTabs.Trigger>
+      {orderedIds.map((id) => {
+        const def = DOCK_BY_ID[id];
+        if (!def) return null;
+        const hidden = !visibleSet.has(id);
+        return (
+          <NativeTabs.Trigger key={id} name={id} hidden={hidden}>
+            <NativeTabs.Trigger.Label>{def.shortTitle}</NativeTabs.Trigger.Label>
+            <NativeTabs.Trigger.Icon
+              sf={def.sf}
+              src={<NativeTabs.Trigger.VectorIcon family={Ionicons} name={def.fallback as any} />}
+            />
+            {id === 'board' ? (
+              <NativeTabs.Trigger.Badge hidden={!badgeText}>{badgeText}</NativeTabs.Trigger.Badge>
+            ) : null}
+          </NativeTabs.Trigger>
+        );
+      })}
 
-      <NativeTabs.Trigger name="hoje">
-        <NativeTabs.Trigger.Label>Hoje</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf="sun.max.fill"
-          src={<NativeTabs.Trigger.VectorIcon family={Ionicons} name="sunny" />}
-        />
-      </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger name="board">
-        <NativeTabs.Trigger.Label>Board</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf="rectangle.stack.fill"
-          src={<NativeTabs.Trigger.VectorIcon family={Ionicons} name="albums" />}
-        />
-        <NativeTabs.Trigger.Badge hidden={!badgeText}>{badgeText}</NativeTabs.Trigger.Badge>
-      </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger name="more">
-        <NativeTabs.Trigger.Label>Mais</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf="square.grid.2x2.fill"
-          src={<NativeTabs.Trigger.VectorIcon family={Ionicons} name="grid" />}
-        />
-      </NativeTabs.Trigger>
-
-      {Platform.OS === 'ios' && running.length > 0 ? (
+      {Platform.OS === 'ios' && !inChat && running.length > 0 ? (
         <NativeTabs.BottomAccessory>
           <RunningBottomAccessory running={running} />
         </NativeTabs.BottomAccessory>

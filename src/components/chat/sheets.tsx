@@ -27,6 +27,7 @@ import {
 } from '@/lib/chat/chatChannel';
 import { formatResetInfo, getProviderLimitStatus, getProviderPickerLimit } from '@/lib/chat/providerLimits';
 import { provName } from '@/lib/chat/prov';
+import { ProvIcon } from '@/components/ProvIcon';
 import { Badge, Chip, IconBtn, Label, MenuGroup, MenuRow, Sheet, SmallBtn, confirmAsk, useToast } from './kit';
 import { BotAvatar } from './parts';
 import { CAPTURE_KINDS, type MenuItem } from './MessageItem';
@@ -160,11 +161,14 @@ export function ChatListSheet({
               <View style={[s.dot, { backgroundColor: t.warn }]} />
             ) : null}
           </View>
-          <Text style={[s.sub, { color: t.muted }]} numberOfLines={1}>
-            {p ? p.name + ' · ' : ''}
-            {b ? b.name + ' · ' : ''}
-            {provName(c.provider)} · {c.totals?.runs ?? 0} msgs · {ago(chatActivity(c))}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <ProvIcon id={c.provider} size={12} />
+            <Text style={[s.sub, { color: t.muted, flex: 1 }]} numberOfLines={1}>
+              {p ? p.name + ' · ' : ''}
+              {b ? b.name + ' · ' : ''}
+              {provName(c.provider)} · {c.totals?.runs ?? 0} msgs · {ago(chatActivity(c))}
+            </Text>
+          </View>
         </View>
         <IconBtn
           icon="ellipsis-horizontal"
@@ -515,7 +519,7 @@ export function ModelPickerSheet({
             <MenuRow
               key={p.id}
               grouped
-              icon="server-outline"
+              leading={<ProvIcon id={p.id} size={17} />}
               label={p.name}
               disabled={!p.installed}
               on={active}

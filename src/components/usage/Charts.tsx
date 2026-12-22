@@ -159,6 +159,7 @@ export type BarRow = { key: string; label: string; short: string; value: number 
 
 export function BarChart({
   title,
+  leading,
   rows,
   color,
   render,
@@ -166,6 +167,7 @@ export function BarChart({
   fmtMax,
 }: {
   title: string;
+  leading?: React.ReactNode;
   rows: BarRow[];
   color: string;
   render: (r: BarRow) => string;
@@ -187,7 +189,10 @@ export function BarChart({
   return (
     <View style={s.barsCard}>
       <View style={s.barsHead}>
-        <Text style={s.barsTitle}>{title}</Text>
+        <View style={s.row}>
+          {leading}
+          <Text style={s.barsTitle}>{title}</Text>
+        </View>
         <Text style={s.barsTip} numberOfLines={3}>
           {active ? (active.value == null ? `${active.label} · —` : render(active)) : ''}
         </Text>

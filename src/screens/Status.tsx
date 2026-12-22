@@ -14,17 +14,29 @@ import {
   type Kind,
 } from '@/components/ops/kit';
 import ReliabilityLight, { useReliability } from '@/components/ops/ReliabilityLight';
+import { ProvIcon } from '@/components/ProvIcon';
 
 const KIND: Record<string, Kind> = { ok: 'ok', warn: 'warn', err: 'err', n: 'muted' };
 const WORD: Record<string, string> = { ok: 'OK', warn: 'Atenção', err: 'Falha', n: '—' };
 
-function Light({ state, title, detail }: { state: string; title: string; detail: string }) {
+function Light({
+  state,
+  title,
+  detail,
+  provId,
+}: {
+  state: string;
+  title: string;
+  detail: string;
+  provId?: string;
+}) {
   const t = useTheme();
   const opsStyles = useOpsStyles();
   const c = resolveKindColor(t, KIND[state] || 'muted');
   return (
     <View style={s.row}>
       <View style={[s.dot, { backgroundColor: c }]} />
+      {provId ? <ProvIcon id={provId} size={16} /> : null}
       <View style={{ flex: 1, gap: 1 }}>
         <Text style={{ color: t.text, fontWeight: '600', fontSize: 15 }}>{title}</Text>
         <Text style={opsStyles.muted}>{detail}</Text>
@@ -98,6 +110,7 @@ export default function StatusScreen() {
         d: bad
           ? 'não configurado'
           : `v${String(p.version || '').split(' ')[0]}${p.id === prov.data.defaultProvider ? ' · padrão' : ''}`,
+        provId: p.id,
       });
     }
     const agyInstalled = Boolean(
@@ -110,12 +123,14 @@ export default function StatusScreen() {
           s: u.antigravity?.error ? (u.antigravity.stale ? 'warn' : 'err') : 'ok',
           t: 'Antigravity (cota)',
           d: u.antigravity?.error ? 'dado antigo: ' + u.antigravity.error : 'leitura em dia',
+          provId: 'antigravity',
         });
       }
       r.push({
         s: u.claude?.error ? 'warn' : 'ok',
         t: 'Claude (limites)',
         d: u.claude?.error || 'leitura em dia',
+        provId: 'claude',
       });
       if (u.copilot) {
         const qs = Array.isArray(u.copilot.quotas) ? u.copilot.quotas : [];
@@ -132,7 +147,7 @@ export default function StatusScreen() {
             ]
               .filter(Boolean)
               .join(' · ') || 'leitura em dia';
-        r.push({ s: cpState, t: 'GitHub Copilot (cota)', d: cpDetail });
+        r.push({ s: cpState, t: 'GitHub Copilot (cota)', d: cpDetail, provId: 'copilot' });
       }
       if (u.opencode) {
         const oc = u.opencode;
@@ -162,7 +177,7 @@ export default function StatusScreen() {
               .filter(Boolean)
               .join(' · ')
           : oc.error || [planText, partialNote, monthCount].filter(Boolean).join(' · ');
-        r.push({ s: ocState, t: 'OpenCode', d: ocDetail });
+        r.push({ s: ocState, t: 'OpenCode', d: ocDetail, provId: 'opencode' });
       }
       if (u.deepseekBalance?.ok) {
         const b = u.deepseekBalance;
@@ -177,6 +192,7 @@ export default function StatusScreen() {
           s: b.isAvailable === false ? 'err' : Number.isFinite(bal) && bal < 0.25 ? 'warn' : 'ok',
           t: 'DeepSeek (saldo)',
           d: b.isAvailable === false ? `sem saldo (${fmtBal})` : `${fmtBal} disponíveis`,
+          provId: 'deepseek',
         });
       }
       const sp = u.spending;
@@ -243,7 +259,7 @@ export default function StatusScreen() {
         />
         <GroupedList insetSeparator={36}>
           {rows.map((x, i) => (
-            <Light key={i} state={x.s} title={x.t} detail={x.d} />
+            <Light key={i} state={x.s} title={x.t} detail={x.d} provId={x.provId} />
           ))}
         </GroupedList>
       </View>

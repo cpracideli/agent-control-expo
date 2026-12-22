@@ -13,6 +13,7 @@ import { botsApi } from '@/lib/bots/api';
 import { dateTime, useAction, useLoad } from '@/lib/ops/util';
 import { Badge, Chip, ErrorLine, Label, Sheet, SmallBtn, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import BotAvatar from '@/components/ops/BotAvatar';
+import { ProvIcon } from '@/components/ProvIcon';
 
 export const COLORS = ['#0a84ff', '#30d158', '#ff9f0a', '#ff375f', '#bf5af2', '#64d2ff', '#ffd60a', '#8e8e93'];
 export const EMOJIS = ['🤖', '🔎', '📊', '✍️', '💼', '🧑‍💻', '📅', '💰', '🏠', '❤️', '🎯', '✨'];
@@ -135,7 +136,15 @@ export function BotFormSheet({ initial, defaultBot, providers, mcpNames, onClose
       <Label>Provedor</Label>
       <View style={kitStyles.wrap}>
         <Chip label="herdar (padrão)" on={!f.provider} onPress={() => setF({ ...f, provider: '', model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '' })} />
-        {provs.map((p) => <Chip key={p.id} label={p.name + (p.installed ? '' : ' (não instalado)')} on={f.provider === p.id} onPress={() => p.installed && setF({ ...f, provider: p.id, model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '' })} />)}
+        {provs.map((p) => (
+          <Chip
+            key={p.id}
+            leading={<ProvIcon id={p.id} size={13} />}
+            label={p.name + (p.installed ? '' : ' (não instalado)')}
+            on={f.provider === p.id}
+            onPress={() => p.installed && setF({ ...f, provider: p.id, model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '' })}
+          />
+        ))}
       </View>
       <Label>Modelo</Label>
       <View style={kitStyles.wrap}>

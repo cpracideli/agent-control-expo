@@ -12,6 +12,8 @@ import {
 import { GlassSurface, NativeIcon, haptic, type IoniconsName } from '@/components/glass';
 import { SCREENS } from '@/lib/screens';
 import { useAuth } from '@/lib/auth';
+import { DOCK_BY_ID, useDock } from '@/lib/dock';
+import { DockSettingsSheet } from '@/components/DockSettingsSheet';
 import { useTheme, type ThemeContextValue, type ThemeMode } from '@/constants/theme';
 
 type SectionKey = 'Operação' | 'Agentes & Automação' | 'Conhecimento' | 'Sistema';
@@ -191,8 +193,15 @@ function hostFromUrl(raw: string): string {
 
 export default function MoreScreen() {
   const { logout, baseUrl, user } = useAuth();
+  const { dock } = useDock();
   const t = useTheme();
   const [query, setQuery] = useState('');
+  const [dockOpen, setDockOpen] = useState(false);
+
+  const dockSummary = useMemo(
+    () => dock.map((id) => DOCK_BY_ID[id]?.shortTitle || id).join(' · '),
+    [dock],
+  );
 
   const grouped = useMemo(() => {
     const q = normalizeSearch(query.trim());
@@ -298,7 +307,7 @@ export default function MoreScreen() {
             </View>
           </GroupedList>
 
-          <SectionHeader title="Aparência" />
+          <SectionHeader title="Aparência e Navegação" />
           <View
             style={[
               s.themeCard,
@@ -332,6 +341,19 @@ export default function MoreScreen() {
               onChange={(next) => t.setMode(next)}
             />
           </View>
+
+          <GroupedList>
+            <GroupedRow
+              title="Personalizar barra inferior"
+              subtitle={dockSummary}
+              icon={{
+                sf: 'dock.rectangle',
+                fallback: 'apps-outline',
+                color: t.accent,
+              }}
+              onPress={() => setDockOpen(true)}
+            />
+          </GroupedList>
         </>
       ) : null}
 
@@ -399,6 +421,7 @@ export default function MoreScreen() {
           </GroupedList>
         </View>
       ) : null}
+      <DockSettingsSheet visible={dockOpen} onClose={() => setDockOpen(false)} />
     </Screen>
   );
 }

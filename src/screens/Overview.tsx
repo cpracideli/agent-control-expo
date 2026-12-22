@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { Button, Card, GroupedList, GroupedRow, Input, SectionHeader } from '@/components/ui';
+import { ProvIcon } from '@/components/ProvIcon';
 import { ops } from '@/lib/ops/bridge';
 import { ago, dur, usd, useAction, useLoad } from '@/lib/ops/util';
 import {
@@ -218,13 +219,16 @@ function Inner() {
                     color: web ? t.accent : t.ok,
                   }}
                   right={
-                    c.running ? (
-                      <Badge kind="warn">rodando</Badge>
-                    ) : c.totals.errors ? (
-                      <Badge kind="err">{c.totals.errors} erros</Badge>
-                    ) : (
-                      <Badge kind="ok">ok</Badge>
-                    )
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      {c.provider ? <ProvIcon id={c.provider} size={14} /> : null}
+                      {c.running ? (
+                        <Badge kind="warn">rodando</Badge>
+                      ) : c.totals.errors ? (
+                        <Badge kind="err">{c.totals.errors} erros</Badge>
+                      ) : (
+                        <Badge kind="ok">ok</Badge>
+                      )}
+                    </View>
                   }
                   chevron={web}
                   onPress={

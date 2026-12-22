@@ -13,6 +13,7 @@ import { useAction, useLoad } from '@/lib/ops/util';
 import { Badge, Chip, ErrorLine, MenuRow, Sheet, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
 import BotAvatar from '@/components/ops/BotAvatar';
 import BotAnimatedAvatar from '@/components/bots/BotAnimatedAvatar';
+import { ProvIcon } from '@/components/ProvIcon';
 import { APPROVAL_LABEL, BotFormSheet, HistorySheet, ImportSheet, MemorySheet, TemplatesSheet } from '@/components/bots/sheets';
 
 export default function BotsScreen() {
@@ -206,7 +207,10 @@ function Inner() {
         <>
           <Text style={ops.muted} numberOfLines={2}>{b.description || 'Sem descrição.'}</Text>
           <View style={kitStyles.wrap}>
-            <Badge small>{provLabel(b) || 'modelo padrão'}</Badge>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <ProvIcon id={b.provider || (!b.isDefault && defaultBot?.provider) || providers.data?.defaultProvider || 'claude'} size={13} />
+              <Badge small>{provLabel(b) || 'modelo padrão'}</Badge>
+            </View>
             {botAutoChip(b) ? <Badge small>{botAutoChip(b)}</Badge> : null}
             {runningBots.has(b.id) ? <Badge kind="ok" small>Ativo</Badge> : null}
           </View>

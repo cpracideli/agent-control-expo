@@ -7,6 +7,7 @@ import { GlassPill, Input } from '@/components/ui';
 import { Badge, SmallBtn, resolveKindColor } from '@/components/ops/kit';
 import { useAction, useLoad, usd } from '@/lib/ops/util';
 import { PROVIDER_NAMES } from '@/lib/chat/prov';
+import { ProvIcon } from '@/components/ProvIcon';
 import {
   CLAUDE_KIND_LABEL,
   ProviderRow,
@@ -522,17 +523,20 @@ export function ProviderSummary({ providers }: { providers: ProviderRow[]; serie
             <Text style={[s.mut, { fontWeight: '600' }]}>Tokens por provedor</Text>
             {slices
               .filter((x) => x.value > 0)
-              .map((x) => (
-                <View key={x.key} style={s.row}>
-                  <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: x.color }} />
-                  <Text style={{ color: t.text, fontSize: 13, flex: 1, fontWeight: '500' }} numberOfLines={1}>
-                    {providers.find((p) => p.key === x.key)?.name}
-                  </Text>
-                  <Text style={[s.mut, { fontVariant: ['tabular-nums'], fontWeight: '600' }]}>
-                    {Math.round((x.value / totalTok) * 100)}%
-                  </Text>
-                </View>
-              ))}
+              .map((x) => {
+                const provObj = providers.find((p) => p.key === x.key);
+                return (
+                  <View key={x.key} style={s.row}>
+                    <ProvIcon id={provObj?.id || x.key} size={13} />
+                    <Text style={{ color: t.text, fontSize: 13, flex: 1, fontWeight: '500' }} numberOfLines={1}>
+                      {provObj?.name}
+                    </Text>
+                    <Text style={[s.mut, { fontVariant: ['tabular-nums'], fontWeight: '600' }]}>
+                      {Math.round((x.value / totalTok) * 100)}%
+                    </Text>
+                  </View>
+                );
+              })}
           </View>
         </View>
       )}
@@ -560,7 +564,7 @@ export function ProviderSummary({ providers }: { providers: ProviderRow[]; serie
             }}
           >
             <View style={s.row}>
-              <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: color }} />
+              <ProvIcon id={p.id} size={16} />
               <Text style={{ color: t.text, fontSize: 14.5, fontWeight: '700', flex: 1, letterSpacing: -0.15 }} numberOfLines={1}>
                 {p.name}
               </Text>

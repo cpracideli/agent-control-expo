@@ -353,6 +353,7 @@ export function MenuGroup({
 export function MenuRow({
   icon,
   sf,
+  leading,
   label,
   sub,
   onPress,
@@ -364,6 +365,7 @@ export function MenuRow({
 }: {
   icon?: IconName;
   sf?: SFSymbol;
+  leading?: React.ReactNode;
   label: string;
   sub?: string;
   onPress?: () => void;
@@ -394,7 +396,9 @@ export function MenuRow({
         grouped && disabled && { opacity: 0.45 },
       ]}
     >
-      {icon ? (
+      {leading ? (
+        <View style={[k.rowIc, { backgroundColor: t.sunken }]}>{leading}</View>
+      ) : icon ? (
         <View
           style={[
             k.rowIc,

@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AuthProvider, useAuth } from '@/lib/auth';
+import { DockProvider } from '@/lib/dock';
 import { ThemeProvider, useTheme } from '@/constants/theme';
 
 function Gate() {
@@ -60,7 +61,9 @@ export default function Root() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ThemeProvider>
         <AuthProvider>
-          <ThemedRoot />
+          <DockProvider>
+            <ThemedRoot />
+          </DockProvider>
         </AuthProvider>
       </ThemeProvider>
     </GestureHandlerRootView>

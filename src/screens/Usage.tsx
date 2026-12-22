@@ -17,6 +17,7 @@ import {
   usageMetrics,
 } from '@/lib/usage/data';
 import { PROVIDER_NAMES } from '@/lib/chat/prov';
+import { ProvIcon } from '@/components/ProvIcon';
 import { BarChart, LimitStatus, providerChartColor, useUsageStyles } from '@/components/usage/Charts';
 import {
   AgyMeters,
@@ -125,6 +126,7 @@ function Inner() {
         <BarChart
           key={key}
           title={p.name + (estimatedCost ? ' (estimado)' : '')}
+          leading={<ProvIcon id={p.id} size={15} />}
           color={providerChartColor(t, key, index)}
           rows={rows}
           fmtMax={metric === 'cost' ? cost : undefined}
@@ -152,8 +154,7 @@ function Inner() {
       <SectionHeader title="Limites e cotas" first />
 
       <Section
-        sf="gauge.with.dots.needle.67percent"
-        icon="speedometer-outline"
+        leading={<ProvIcon id="claude" size={17} />}
         title="Claude"
         right={d?.claude?.plan ? <Badge>{String(d.claude.plan).toUpperCase()}</Badge> : undefined}
       >
@@ -162,8 +163,7 @@ function Inner() {
       </Section>
 
       <Section
-        sf="sparkles"
-        icon="sparkles-outline"
+        leading={<ProvIcon id="antigravity" size={17} />}
         title="Antigravity"
         right={d?.antigravity?.tier ? <Badge>{d.antigravity.tier}</Badge> : undefined}
       >
@@ -173,8 +173,7 @@ function Inner() {
 
       {showDeepseek && (
         <Section
-          sf="drop.fill"
-          icon="water-outline"
+          leading={<ProvIcon id="deepseek" size={17} />}
           title={PROVIDER_NAMES.deepseek}
           right={<Badge kind={dsAvail ? 'ok' : 'err'}>{dsAvail ? 'Disponível' : 'Sem saldo'}</Badge>}
         >
@@ -185,8 +184,7 @@ function Inner() {
 
       {showCopilot && (
         <Section
-          sf="chevron.left.forwardslash.chevron.right"
-          icon="logo-github"
+          leading={<ProvIcon id="copilot" size={17} />}
           title="GitHub Copilot"
           right={cpBadge ? <Badge>{cpBadge}</Badge> : undefined}
         >
@@ -197,8 +195,7 @@ function Inner() {
 
       {showOpencode && (
         <Section
-          sf="terminal"
-          icon="code-slash-outline"
+          leading={<ProvIcon id="opencode" size={17} />}
           title="OpenCode"
           right={<Badge kind={ocKind as any}>{ocBadge}</Badge>}
         >
