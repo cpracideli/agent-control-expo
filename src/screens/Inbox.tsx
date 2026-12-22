@@ -1,11 +1,128 @@
-import { Card, H1, Muted, Screen } from '@/components/ui';
+// Action Inbox ("Central de Decisões"): aprovações, nudges, rascunhos assistidos, tarefas em revisão e workflows aguardando.
+// Porte de GlobalCommandHub.jsx › ActionInboxModal. Deep link: /inbox?draft=ID abre o rascunho em edição (ou o recibo).
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { theme } from '@/constants/theme';
+import { ops } from '@/lib/ops/bridge';
+import { ago, useBridgeEvents, useLoad } from '@/lib/ops/util';
+import { Empty, ErrorLine, SmallBtn, ToastHost, kitStyles } from '@/components/ops/kit';
+import { DraftCard, DraftReceipt, PromptApproval, ReviewTicketRow } from '@/components/ops/inbox';
+import NewDraftSheet from '@/components/ops/NewDraftSheet';
 
-// TODO: portar de agent-control-panel/src/pages/Inbox.jsx (todas as features).
+type Row = { key: string; type: 'head' | 'prompt' | 'draft' | 'review' | 'flow'; title?: string; icon?: any; item?: any };
+
 export default function InboxScreen() {
+  return <ToastHost><InboxInner /></ToastHost>;
+}
+
+function InboxInner() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ draft?: string }>();
+  const focusId = params.draft ? String(params.draft) : '';
+  const inbox = useLoad(() => ops.inbox(), [], 10000);
+  const [newOpen, setNewOpen] = useState(false);
+  const [receipt, setReceipt] = useState<any>(null);
+  const [rLoading, setRLoading] = useState(false);
+  const [rError, setRError] = useState('');
+  const [highlight, setHighlight] = useState('');
+  const listRef = useRef<FlatList<Row>>(null);
+  const autoFocused = useRef('');
+  const fetched = useRef('');
+
+  const data = inbox.data || { total: 0, prompts: [], nudges: [], drafts: [], reviewTickets: [], waitingWorkflows: [] };
+  const drafts: any[] = data.drafts || [];
+  const refresh = () => inbox.reload();
+  useBridgeEvents(['draft', 'prompt'], () => inbox.reload());
+
+  const rows = useMemo<Row[]>(() => {
+    const out: Row[] = [];
+    const pn = [...(data.prompts || []), ...(data.nudges || [])];
+    if (pn.length) { out.push({ key: 'h-p', type: 'head', title: 'Aprovações & Nudges', icon: 'notifications-outline' }); pn.forEach((p) => out.push({ key: 'p' + p.id, type: 'prompt', item: p })); }
+    if (drafts.length) { out.push({ key: 'h-d', type: 'head', title: `Rascunhos assistidos (${drafts.length})`, icon: 'mail-outline' }); drafts.forEach((d) => out.push({ key: 'd' + d.id, type: 'draft', item: d })); }
+    const rv = data.reviewTickets || [];
+    if (rv.length) { out.push({ key: 'h-r', type: 'head', title: `Tarefas aguardando revisão (${rv.length})`, icon: 'checkbox-outline' }); rv.forEach((t: any) => out.push({ key: 'r' + t.id, type: 'review', item: t })); }
+    const wf = data.waitingWorkflows || [];
+    if (wf.length) { out.push({ key: 'h-w', type: 'head', title: 'Workflows aguardando aprovação', icon: 'flash-outline' }); wf.forEach((w: any) => out.push({ key: 'w' + w.id, type: 'flow', item: w })); }
+    return out;
+  }, [data]);
+
+  // Foco por deep link: rascunho na lista → destaca/edita/rola; senão busca o recibo.
+  useEffect(() => {
+    if (!focusId) { autoFocused.current = ''; fetched.current = ''; setHighlight(''); setReceipt(null); setRLoading(false); setRError(''); return; }
+    const match = drafts.find((d) => d.id === focusId);
+    if (match) {
+      setHighlight(focusId); setReceipt(null); setRError(''); setRLoading(false);
+      if (autoFocused.current !== focusId) {
+        autoFocused.current = focusId;
+        const idx = rows.findIndex((r) => r.key === 'd' + focusId);
+        if (idx >= 0) setTimeout(() => listRef.current?.scrollToIndex({ index: idx, viewPosition: 0.2, animated: true }), 250);
+      }
+      return;
+    }
+    if (inbox.loading && !inbox.data) return;
+    if (fetched.current === focusId) return;
+    fetched.current = focusId;
+    let cancelled = false;
+    setRLoading(true); setRError('');
+    ops.draft(focusId)
+      .then((d) => { if (!cancelled) { setReceipt(d); setRError(''); } })
+      .catch((e) => { if (!cancelled) { setReceipt(null); setRError(e?.status === 404 ? `Rascunho #${focusId} não encontrado.` : e?.message || 'Erro ao carregar rascunho.'); } })
+      .finally(() => { if (!cancelled) setRLoading(false); });
+    return () => { cancelled = true; };
+  }, [focusId, drafts, inbox.loading, inbox.data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const header = (
+    <View style={{ gap: 10, paddingBottom: 6 }}>
+      <View style={kitStyles.row}>
+        <Text style={[kitStyles.muted, { flex: 1 }]}>Tudo que aguarda sua aprovação, revisão ou envio em um só lugar.</Text>
+        <SmallBtn icon="add" label="Novo rascunho" onPress={() => setNewOpen(true)} />
+      </View>
+      <ErrorLine error={inbox.error} onRetry={() => inbox.reload()} />
+      <DraftReceipt draft={receipt} loading={rLoading} error={rError} onDismiss={() => { setReceipt(null); setRError(''); router.setParams({ draft: '' } as any); }} />
+      {data.total === 0 && !inbox.loading && !receipt && !rLoading ? <Empty title="Tudo limpo!" text="Nenhuma pendência aguardando sua decisão agora." /> : null}
+    </View>
+  );
+
+  const renderItem = ({ item: r }: { item: Row }) => {
+    if (r.type === 'head') return <View style={[kitStyles.row, { marginTop: 8 }]}><Ionicons name={r.icon} size={15} color={theme.accent} /><Text style={s.head}>{r.title}</Text></View>;
+    if (r.type === 'prompt') return <PromptApproval p={r.item} refresh={refresh} />;
+    if (r.type === 'draft') return <DraftCard d={r.item} refresh={refresh} highlighted={highlight === r.item.id} startEditing={highlight === r.item.id} onReceipt={setReceipt} />;
+    if (r.type === 'review') return <ReviewTicketRow tk={r.item} refresh={refresh} long />;
+    const w = r.item;
+    return (
+      <View style={s.flow}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: theme.text, fontWeight: '800' }}>{w.workflowName}</Text>
+          <Text style={kitStyles.muted}>Etapa {(w.currentStep || 0) + 1} · iniciado há {ago(w.started)}</Text>
+        </View>
+        <SmallBtn icon="git-branch-outline" label="Ver Workflow" onPress={() => router.push('/workflows' as any)} />
+      </View>
+    );
+  };
+
   return (
-    <Screen>
-      <H1>Action Inbox</H1>
-      <Card><Muted>Em construção.</Muted></Card>
-    </Screen>
+    <View style={{ flex: 1 }}>
+    <FlatList
+      ref={listRef}
+      style={{ flex: 1, backgroundColor: theme.bg }}
+      data={rows}
+      keyExtractor={(r) => r.key}
+      renderItem={renderItem}
+      ListHeaderComponent={header}
+      contentContainerStyle={{ padding: 14, gap: 10, paddingBottom: 40 }}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      refreshControl={<RefreshControl refreshing={inbox.refreshing} onRefresh={inbox.refresh} tintColor={theme.accent} />}
+      onScrollToIndexFailed={() => {}}
+    />
+    <NewDraftSheet visible={newOpen} onClose={() => setNewOpen(false)} onSaved={refresh} />
+    </View>
   );
 }
+
+const s = StyleSheet.create({
+  head: { color: theme.text, fontWeight: '800', fontSize: 14 },
+  flow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 14, backgroundColor: theme.cardAlt, borderWidth: 1, borderColor: theme.border },
+});

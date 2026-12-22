@@ -1,0 +1,104 @@
+// Aba Memória interna: arquivos do Claude Code (MEMORY.md + um .md por fato) — listar, filtrar por área, ler, editar, criar e apagar.
+import React, { useEffect, useMemo, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
+import { theme } from '@/constants/theme';
+import { Badge, Chip, ErrorLine, SmallBtn, confirmAsk, kitStyles, useToast } from '@/components/ops/kit';
+import { ago } from '@/lib/ops/util';
+import { LOCAL_AREAS, LOCAL_SOURCE, SuggestItem, memApi } from '@/lib/memory/api';
+import { Code, Editor, SearchBox, SuggestSheet, Viewer, s } from './parts';
+
+export default function LocalMemory({ data, link, onLinkDone }: {
+  data: { data: any; error: string; refreshing: boolean; reload: () => any; refresh: () => any };
+  link: { file?: string } | null; onLinkDone: () => void;
+}) {
+  const toast = useToast();
+  const [q, setQ] = useState('');
+  const [area, setArea] = useState('');
+  const [open, setOpen] = useState<any>(null);
+  const [editing, setEditing] = useState<any>(null);
+  const [suggesting, setSuggesting] = useState<SuggestItem | null>(null);
+  const all: any[] = Array.isArray(data.data?.items) ? data.data.items : [];
+  const items = useMemo(() => all.filter((x) => (!area || x.area === area)
+    && (!q || (x.name + ' ' + x.description + ' ' + x.body).toLowerCase().includes(q.toLowerCase()))), [all, area, q]);
+
+  const save = async (v: any) => {
+    try {
+      await memApi.saveLocal(v.exists ? { file: v.file, raw: v.raw } : { name: v.name, title: v.title, description: v.description, type: v.type, area: v.area || '', body: v.body });
+      toast('Memória salva'); setOpen(null); data.reload();
+    } catch (e: any) { toast(e?.message || 'Erro', 'err'); throw e; }
+  };
+  const del = async (x: any) => {
+    if (!(await confirmAsk(`Apagar "${x.name}"?`, '', 'Apagar'))) return;
+    try { await memApi.deleteLocal(x.file); toast('Memória apagada (cópia guardada na lixeira da ponte)'); setOpen(null); data.reload(); }
+    catch (e: any) { toast(e?.message || 'Erro', 'err'); }
+  };
+
+  // Deep link #/memory/local/<arquivo>
+  useEffect(() => {
+    if (!link || !data.data) return;
+    if (link.file) {
+      const found = all.find((x) => x.file === link.file);
+      if (found) setOpen(found); else toast('Nada por aqui.', 'err');
+    }
+    onLinkDone();
+  }, [link, data.data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const header = (
+    <View style={{ gap: 10, paddingBottom: 4 }}>
+      <View style={kitStyles.row}>
+        <View style={{ flex: 1 }}>{data.data?.dir ? <Code>{data.data.dir}</Code> : null}</View>
+        <SmallBtn variant="primary" icon="add" label="Nova" onPress={() => setEditing({ exists: false, name: '', title: '', description: '', type: 'project', area: area || '', body: '' })} />
+      </View>
+      <View style={kitStyles.wrap}>
+        {LOCAL_AREAS.map(([k, l]) => <Chip key={k || 'all'} label={l} on={area === k} onPress={() => setArea(k)} />)}
+      </View>
+      <SearchBox value={q} onChange={setQ} />
+      <ErrorLine error={data.error} onRetry={() => data.reload()} />
+    </View>
+  );
+
+  return (
+    <>
+      <FlatList
+        data={items}
+        keyExtractor={(x) => x.file}
+        ListHeaderComponent={header}
+        renderItem={({ item: x }) => (
+          <Pressable onPress={() => setOpen(x)} style={({ pressed }) => [s.row, pressed && { opacity: 0.7 }]}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={s.title} numberOfLines={1}>{x.name}</Text>
+              {x.description ? <Text style={{ color: theme.muted, fontSize: 13 }} numberOfLines={2}>{x.description}</Text> : null}
+              <Text style={kitStyles.muted} numberOfLines={1}>
+                {x.file} · há {ago(x.updated_at)}
+                {!x.indexed ? <Text style={{ color: theme.danger }}> · fora do MEMORY.md</Text> : null}
+              </Text>
+            </View>
+            <View style={{ gap: 4, alignItems: 'flex-end' }}>
+              {x.area ? <Badge kind="ok">{x.area}</Badge> : null}
+              {x.type ? <Badge>{x.type}</Badge> : null}
+            </View>
+          </Pressable>
+        )}
+        ListEmptyComponent={data.data ? <Text style={[kitStyles.muted, { textAlign: 'center', marginTop: 20 }]}>Nada por aqui.</Text> : undefined}
+        contentContainerStyle={{ padding: 14, gap: 8, paddingBottom: 60 }}
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        initialNumToRender={20}
+        refreshControl={<RefreshControl refreshing={data.refreshing} onRefresh={() => data.refresh()} tintColor={theme.accent} />}
+      />
+      <Viewer visible={Boolean(open) && !editing && !suggesting} title={open?.name || ''} body={open ? open.body || '' : null}
+        meta={open ? (
+          <>
+            <Code>{open.file}</Code>
+            {open.type ? <View style={kitStyles.wrap}><Badge>{open.type}</Badge>{open.area ? <Badge kind="ok">{open.area}</Badge> : null}</View> : null}
+            {open.description ? <Text style={kitStyles.muted}>{open.description}</Text> : null}
+          </>
+        ) : undefined}
+        onSuggest={open ? () => setSuggesting({ source: LOCAL_SOURCE, label: open.name, ref: open.file, content: open.raw || '' }) : undefined}
+        onEdit={open ? () => setEditing({ exists: true, file: open.file, raw: open.raw || '' }) : undefined}
+        onDelete={open ? () => del(open) : undefined}
+        onClose={() => setOpen(null)} />
+      {editing ? <Editor local initial={editing} onSave={save} onClose={() => setEditing(null)} /> : null}
+      {suggesting ? <SuggestSheet item={suggesting} onClose={() => setSuggesting(null)} /> : null}
+    </>
+  );
+}
