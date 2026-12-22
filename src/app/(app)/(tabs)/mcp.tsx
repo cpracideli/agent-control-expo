@@ -1,1 +1,10 @@
-export { default } from '@/screens/Mcp';
+import Screen from '@/screens/Mcp';
+import { TabScreenWrap } from '@/components/TabScreenWrap';
+
+export default function TabRoute() {
+  return (
+    <TabScreenWrap>
+      <Screen />
+    </TabScreenWrap>
+  );
+}

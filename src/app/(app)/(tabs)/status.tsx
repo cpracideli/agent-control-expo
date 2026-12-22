@@ -1,1 +1,10 @@
-export { default } from '@/screens/Status';
+import Screen from '@/screens/Status';
+import { TabScreenWrap } from '@/components/TabScreenWrap';
+
+export default function TabRoute() {
+  return (
+    <TabScreenWrap>
+      <Screen />
+    </TabScreenWrap>
+  );
+}

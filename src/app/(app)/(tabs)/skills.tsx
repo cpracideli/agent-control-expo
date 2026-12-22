@@ -1,1 +1,10 @@
-export { default } from '@/screens/Skills';
+import Screen from '@/screens/Skills';
+import { TabScreenWrap } from '@/components/TabScreenWrap';
+
+export default function TabRoute() {
+  return (
+    <TabScreenWrap>
+      <Screen />
+    </TabScreenWrap>
+  );
+}

@@ -1,1 +1,10 @@
-export { default } from '@/screens/Workflows';
+import Screen from '@/screens/Workflows';
+import { TabScreenWrap } from '@/components/TabScreenWrap';
+
+export default function TabRoute() {
+  return (
+    <TabScreenWrap>
+      <Screen />
+    </TabScreenWrap>
+  );
+}

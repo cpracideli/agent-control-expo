@@ -1,2 +1,10 @@
 import Screen from '@/screens/Board';
-export default Screen;
+import { TabScreenWrap } from '@/components/TabScreenWrap';
+
+export default function TabRoute() {
+  return (
+    <TabScreenWrap>
+      <Screen />
+    </TabScreenWrap>
+  );
+}

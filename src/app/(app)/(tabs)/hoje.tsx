@@ -1,2 +1,10 @@
 import Screen from '@/screens/Hoje';
-export default Screen;
+import { TabScreenWrap } from '@/components/TabScreenWrap';
+
+export default function TabRoute() {
+  return (
+    <TabScreenWrap>
+      <Screen />
+    </TabScreenWrap>
+  );
+}
