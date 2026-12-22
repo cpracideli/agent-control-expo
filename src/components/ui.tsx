@@ -1,4 +1,7 @@
 import React from 'react';
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated';
+import { PressableScale } from '@/components/motion';
+import { SPRING_UI } from '@/lib/motion';
 import {
   ActivityIndicator,
   Pressable,
@@ -163,11 +166,11 @@ export function Button({
 
   if (variant === 'glass') {
     return (
-      <Pressable
+      <PressableScale
         onPress={handlePress}
         disabled={isDisabled}
         style={({ pressed }) => [
-          { opacity: isDisabled ? 0.5 : pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
+          { opacity: isDisabled ? 0.5 : pressed ? 0.84 : 1 },
           style,
         ]}
       >
@@ -181,7 +184,7 @@ export function Button({
             </View>
           )}
         </GlassSurface>
-      </Pressable>
+      </PressableScale>
     );
   }
 
@@ -194,7 +197,7 @@ export function Button({
   const fg = variant === 'ghost' ? t.text : t.accentText;
 
   return (
-    <Pressable
+    <PressableScale
       onPress={handlePress}
       disabled={isDisabled}
       style={({ pressed }) => [
@@ -202,7 +205,6 @@ export function Button({
         {
           backgroundColor: bg,
           opacity: isDisabled ? 0.5 : pressed ? 0.8 : 1,
-          transform: [{ scale: pressed ? 0.98 : 1 }],
         },
         style,
       ]}
@@ -215,7 +217,7 @@ export function Button({
           <Text style={[s.btnText, { color: fg }]}>{label}</Text>
         </View>
       )}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -473,18 +475,17 @@ export function GlassPill({
   if (!onPress) return inner;
 
   return (
-    <Pressable
+    <PressableScale scaleTo={0.96}
       onPress={() => {
         haptic.light();
         onPress();
       }}
       style={({ pressed }) => ({
         opacity: pressed ? 0.82 : 1,
-        transform: [{ scale: pressed ? 0.96 : 1 }],
       })}
     >
       {inner}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -501,9 +502,32 @@ export function SegmentedControl<T extends string>({
 }) {
   const t = useTheme();
   const activeBg = t.isDark ? '#636366' : t.card;
+  const reduce = useReducedMotion();
+  const [w, setW] = React.useState(0);
+  const n = Math.max(options.length, 1);
+  const idx = Math.max(0, options.findIndex((o) => o.value === value));
+  const segW = w > 0 ? (w - 6 - 2 * (n - 1)) / n : 0;
+  const x = useSharedValue(-1);
+  React.useEffect(() => {
+    if (!segW) return;
+    const target = 3 + idx * (segW + 2);
+    // Primeiro posicionamento sem animação; depois desliza com mola.
+    if (x.get() < 0 || reduce) x.set(target);
+    else x.set(withSpring(target, SPRING_UI));
+  }, [idx, segW, reduce, x]);
+  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: Math.max(0, x.get()) }] }));
 
   return (
-    <View style={[s.segWrap, { backgroundColor: t.sunken }, style]}>
+    <View
+      style={[s.segWrap, { backgroundColor: t.sunken }, style]}
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+    >
+      {segW > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[s.segBtnActive, s.segPill, { width: segW, backgroundColor: activeBg }, pill]}
+        />
+      ) : null}
       {options.map((opt) => {
         const selected = opt.value === value;
         return (
@@ -514,15 +538,9 @@ export function SegmentedControl<T extends string>({
               haptic.selection();
               onChange(opt.value);
             }}
-            style={[
-              s.segBtn,
-              selected && [
-                s.segBtnActive,
-                {
-                  backgroundColor: activeBg,
-                },
-              ],
-            ]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            style={[s.segBtn, selected && segW === 0 && [s.segBtnActive, { backgroundColor: activeBg }]]}
           >
             <Text
               style={[
@@ -752,6 +770,13 @@ const s = StyleSheet.create({
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  segPill: {
+    position: 'absolute',
+    top: 3,
+    bottom: 3,
+    left: 0,
+    borderRadius: 9,
   },
   segBtnActive: {
     shadowColor: '#000000',

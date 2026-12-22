@@ -1,5 +1,6 @@
 // Peças de UI próprias do Chat adaptadas ao Liquid Glass iOS 26 com useTheme().
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
+import { PressableScale } from '@/components/motion';
 import {
   ActivityIndicator,
   Alert,
@@ -182,7 +183,7 @@ export function IconBtn({
   const t = useTheme();
   const tint = color ?? t.text;
   return (
-    <Pressable
+    <PressableScale scaleTo={0.92}
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={8}
@@ -196,7 +197,7 @@ export function IconBtn({
       ]}
     >
       <NativeIcon sf={sf || iconToSf(icon)} fallback={icon} size={size} color={tint} />
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -215,7 +216,7 @@ export function Chip({
 }) {
   const t = useTheme();
   return (
-    <Pressable
+    <PressableScale scaleTo={0.96}
       onPress={() => {
         glassHaptic.selection();
         onPress?.();
@@ -241,7 +242,7 @@ export function Chip({
       <Text style={[k.chipText, { color: on ? t.accentText : t.text }]} numberOfLines={1}>
         {label}
       </Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -426,7 +427,7 @@ export function SmallBtn({
   const bg = variant === 'primary' ? t.accent : variant === 'danger' ? t.danger : t.sunken;
   const fg = variant === 'ghost' ? t.text : t.accentText;
   return (
-    <Pressable
+    <PressableScale
       disabled={disabled || busy}
       onPress={() => {
         if (variant === 'danger') glassHaptic.warning();
@@ -444,7 +445,7 @@ export function SmallBtn({
         <NativeIcon sf={sf || iconToSf(icon)} fallback={icon} size={14} color={fg} weight="semibold" />
       ) : null}
       <Text style={{ color: fg, fontWeight: '600', fontSize: 13.5 }}>{label}</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 

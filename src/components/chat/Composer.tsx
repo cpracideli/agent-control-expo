@@ -26,7 +26,10 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import type { SFSymbol } from 'sf-symbols-typescript';
+import Reanimated, { useReducedMotion } from 'react-native-reanimated';
 import { useTheme } from '@/constants/theme';
+import { PressableScale, PulseDot } from '@/components/motion';
+import { popIn } from '@/lib/motion';
 import { GlassGroup, GlassSurface, NativeIcon, haptic as glassHaptic, type IoniconsName } from '@/components/glass';
 import type { Bot } from '@/lib/chat/bridge';
 import { MAX_FILE, fmtClock, fmtSize, stopAudio } from '@/lib/chat/media';
@@ -59,6 +62,7 @@ type Props = {
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const t = useTheme();
+  const reduce = useReducedMotion();
   const toast = useToast();
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   useImperativeHandle(ref, () => ({ focus: () => input.current?.focus() }));
@@ -325,20 +329,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
     return (
       <View pointerEvents="box-none" style={s.wrap}>
         <GlassSurface isInteractive style={s.recBox}>
-          <View style={[s.recDot, { backgroundColor: t.danger }]} />
+          <PulseDot color={t.danger} size={10} style={{ marginRight: 2 }} />
           <RecClock recorder={recorder} color={t.text} />
           <Text style={[s.muted, { color: t.muted, flex: 1 }]}>Gravando…</Text>
           <IconBtn icon="trash-outline" color={t.danger} label="Descartar" onPress={() => finish('cancel')} />
-          <Pressable
+          <PressableScale
+            scaleTo={0.9}
             onPress={() => finish('send')}
-            style={({ pressed }) => [
-              s.actionBtn,
-              { backgroundColor: t.accent, transform: [{ scale: pressed ? 0.94 : 1 }] },
-            ]}
+            style={[s.actionBtn, { backgroundColor: t.accent }]}
             accessibilityLabel="Enviar áudio"
           >
             <NativeIcon sf="arrow.up" fallback="arrow-up" size={17} color={t.accentText} weight="bold" />
-          </Pressable>
+          </PressableScale>
         </GlassSurface>
       </View>
     );
@@ -500,7 +502,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
           <View style={s.pillInner}>
             {rec ? (
               <View style={[s.recInline]}>
-                <View style={[s.recDot, { backgroundColor: t.danger }]} />
+                <PulseDot color={t.danger} size={10} style={{ marginRight: 2 }} />
                 <RecClock recorder={recorder} color={t.text} />
                 <Animated.View
                   style={{
@@ -539,42 +541,38 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
             )}
 
             {p.running && empty && !rec ? (
-              <Pressable
-                onPress={() => {
-                  glassHaptic.medium();
-                  p.onStop();
-                }}
-                style={({ pressed }) => [
-                  s.actionBtn,
-                  { backgroundColor: t.danger, transform: [{ scale: pressed ? 0.92 : 1 }] },
-                ]}
-                accessibilityLabel="Parar"
-              >
-                <NativeIcon sf="stop.fill" fallback="stop" size={14} color="#ffffff" />
-              </Pressable>
+              <Reanimated.View key="stop" entering={reduce ? undefined : popIn}>
+                <PressableScale
+                  scaleTo={0.9}
+                  onPress={() => {
+                    glassHaptic.medium();
+                    p.onStop();
+                  }}
+                  style={[s.actionBtn, { backgroundColor: t.danger }]}
+                  accessibilityLabel="Parar"
+                >
+                  <NativeIcon sf="stop.fill" fallback="stop" size={14} color="#ffffff" />
+                </PressableScale>
+              </Reanimated.View>
             ) : !empty && !rec ? (
-              <Pressable
-                onPress={() => {
-                  glassHaptic.medium();
-                  p.onSend();
-                }}
-                disabled={p.sending}
-                style={({ pressed }) => [
-                  s.actionBtn,
-                  {
-                    backgroundColor: t.accent,
-                    opacity: p.sending ? 0.65 : 1,
-                    transform: [{ scale: pressed ? 0.92 : 1 }],
-                  },
-                ]}
-                accessibilityLabel="Enviar"
-              >
-                {p.sending ? (
-                  <ActivityIndicator size="small" color={t.accentText} />
-                ) : (
-                  <NativeIcon sf="arrow.up" fallback="arrow-up" size={17} color={t.accentText} weight="bold" />
-                )}
-              </Pressable>
+              <Reanimated.View key="send" entering={reduce ? undefined : popIn}>
+                <PressableScale
+                  scaleTo={0.9}
+                  onPress={() => {
+                    glassHaptic.medium();
+                    p.onSend();
+                  }}
+                  disabled={p.sending}
+                  style={[s.actionBtn, { backgroundColor: t.accent, opacity: p.sending ? 0.65 : 1 }]}
+                  accessibilityLabel="Enviar"
+                >
+                  {p.sending ? (
+                    <ActivityIndicator size="small" color={t.accentText} />
+                  ) : (
+                    <NativeIcon sf="arrow.up" fallback="arrow-up" size={17} color={t.accentText} weight="bold" />
+                  )}
+                </PressableScale>
+              </Reanimated.View>
             ) : (
               <View
                 {...panHandlers}

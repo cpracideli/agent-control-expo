@@ -1,5 +1,6 @@
 // Skills: habilidades reutilizáveis dos bots — listar, buscar, ver instruções, criar/editar/apagar, importar do GitHub e usar no chat.
 // Deep link: /skills?id=SLUG (equivale a #/skills/SLUG).
+import { withStagger } from '@/components/motion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -193,7 +194,7 @@ function Inner() {
       <FlatList
         data={list}
         keyExtractor={(x) => x.slug}
-        renderItem={renderItem}
+        renderItem={withStagger(renderItem)}
         ListHeaderComponent={header}
         ListEmptyComponent={skills.data ? <Text style={[ops.muted, { textAlign: 'center', marginTop: 24 }]}>Nenhuma skill cadastrada ainda.</Text> : undefined}
         contentInsetAdjustmentBehavior="automatic"

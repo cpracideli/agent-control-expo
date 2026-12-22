@@ -1,6 +1,7 @@
 // Centro de Comando: sub-abas "Hoje" (tela HojeScreen reutilizada) e "Fluxo ao Vivo" (traces).
 // Porte de pages/Command.jsx. Params da rota: tab ('hoje' | 'flow'), botId, chat, scope, trace/id
 // (também aceita o formato gerado por hashToRoute para #/command/flow/ID e #/traces).
+import { PulseDot } from '@/components/motion';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -123,7 +124,7 @@ function TabBtn({
       </Text>
       {badge > 0 ? (
         <View style={[s.live, { backgroundColor: t.ok + '22' }]} accessibilityLabel={`${badge} em execução`}>
-          <View style={[s.liveDot, { backgroundColor: t.ok }]} />
+          <PulseDot color={t.ok} size={6} />
           <Text style={{ color: t.ok, fontSize: 11, fontWeight: '700' }}>{badge}</Text>
         </View>
       ) : null}

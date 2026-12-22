@@ -1,6 +1,7 @@
 // Artefatos: arquivos, imagens, áudios e documentos das conversas — filtros, busca, resumo de armazenamento, prévia,
 // player de áudio, compartilhar/baixar (expo-file-system + expo-sharing), abrir com app do sistema, anotar imagem,
 // abrir a conversa de origem, remover um / remover todos (ou os filtrados).
+import { withStagger } from '@/components/motion';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
@@ -176,7 +177,7 @@ function Inner() {
       <FlatList
         data={vis}
         keyExtractor={(a) => a.name}
-        renderItem={renderItem}
+        renderItem={withStagger(renderItem)}
         ListHeaderComponent={header}
         ListEmptyComponent={arts.data ? <Empty icon="folder-open-outline" tone="muted" title="Nenhum artefato encontrado." /> : undefined}
         ListFooterComponent={list.length > limit ? <SmallBtn block label={`Ver mais (${list.length - limit})`} onPress={() => setLimit((n) => n + PAGE)} /> : undefined}

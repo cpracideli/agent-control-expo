@@ -1,4 +1,5 @@
 // Agendamentos: rotinas (cron, uma vez, webhook, watch), execuções, pausa/retoma, e seção avançada de workflows/briefing.
+import { withStagger } from '@/components/motion';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -151,7 +152,7 @@ function Inner() {
       <FlatList
         data={vis}
         keyExtractor={(x) => String(x.id)}
-        renderItem={renderItem}
+        renderItem={withStagger(renderItem)}
         ListHeaderComponent={(
           <View style={{ gap: 12, paddingBottom: 6 }}>
             <View style={kitStyles.row}>

@@ -3,6 +3,7 @@
 // pergunta/aprovação, anexos (galeria/câmera/arquivos), nota de voz, respostas faladas, seleção de bot/modelo/esforço,
 // /auto, @menções e /skills, fork, correção de comportamento, captura (ticket/memória/rascunho), tarefas paralelas,
 // checkpoints, projetos, sessões WhatsApp/Telegram vinculadas e limites de provedor.
+import { PulseDot } from '@/components/motion';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -34,6 +35,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '@/constants/theme';
 import { GlassGroup, GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
+import { clampRubber, enterSoftInverted, project } from '@/lib/motion';
 import { GlassPill } from '@/components/ui';
 import { ProvIcon } from '@/components/ProvIcon';
 import { useDock } from '@/lib/dock';
@@ -623,6 +625,17 @@ function ChatInner() {
   }, [shown]);
 
   const reversed = useMemo(() => [...shown].reverse(), [shown]);
+  // Mensagens que já existiam ao abrir a conversa não animam; só as que chegam depois.
+  const knownMsgs = useRef<{ ready: boolean; ids: Set<string> }>({ ready: false, ids: new Set() });
+  useEffect(() => {
+    knownMsgs.current = { ready: false, ids: new Set() };
+  }, [current]);
+  useEffect(() => {
+    const k = knownMsgs.current;
+    if (!messages.length) return;
+    messages.forEach((m) => k.ids.add(m.id));
+    k.ready = true;
+  }, [messages]);
   const lastMsg = !msgSearch && !live && shown.length ? shown[shown.length - 1] : null;
   const suggestions =
     lastMsg && lastMsg.role === 'assistant' && lastMsg.id !== dismissedSug && Array.isArray(lastMsg.suggestions)
@@ -1009,9 +1022,11 @@ function ChatInner() {
   const SPRING = { damping: 30, stiffness: 300, mass: 0.9 } as const;
 
   useEffect(() => {
-    listOpenSV.set(showList);
     if (showList) Keyboard.dismiss();
-    drawerX.set(withSpring(showList ? DW : 0, SPRING));
+    // Se o gesto já assentou nesse estado (com a velocidade do dedo), não reinicia a mola.
+    if (listOpenSV.get() === showList) return;
+    listOpenSV.set(showList);
+    drawerX.set(reducedMotion ? withTiming(showList ? DW : 0, { duration: 160 }) : withSpring(showList ? DW : 0, SPRING));
   }, [showList, DW]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setListOpen = useCallback((v: boolean) => {
@@ -1025,31 +1040,35 @@ function ChatInner() {
   }, []);
 
   // Pan 1:1: abre arrastando para a direita (com a lista fechada), fecha arrastando para a esquerda (aberta).
+  // Ativa com 8px na horizontal e falha cedo se o dedo for vertical (rolagem do chat).
   const makeDrawerPan = (allowMore: boolean) =>
     Gesture.Pan()
       .enabled(!anyModalOpen)
-      .activeOffsetX(allowMore ? [-42, 24] : [-16, 400])
-      .failOffsetY([-14, 14])
+      .activeOffsetX(allowMore ? [-24, 8] : [-8, 8])
+      .failOffsetY([-12, 12])
       .onBegin(() => {
         cancelAnimation(drawerX);
         drawerStart.set(drawerX.get());
       })
       .onUpdate((e) => {
-        drawerX.set(Math.max(0, Math.min(DW, drawerStart.get() + e.translationX)));
+        drawerX.set(clampRubber(drawerStart.get() + e.translationX, 0, DW, 90));
       })
       .onEnd((e) => {
         const wasOpen = listOpenSV.get();
         if (allowMore && !wasOpen && drawerX.get() < 1 && (e.translationX < -56 || e.velocityX < -550)) {
+          drawerX.set(withSpring(0, SPRING));
           scheduleOnRN(openMoreByGesture);
           return;
         }
-        const projected = drawerX.get() + e.velocityX * 0.15;
+        const projected = drawerX.get() + project(e.velocityX);
         const open = projected > DW / 2;
-        if (open === wasOpen) {
-          drawerX.set(withSpring(open ? DW : 0, { ...SPRING, velocity: e.velocityX }));
-        } else {
-          scheduleOnRN(setListOpen, open);
-        }
+        listOpenSV.set(open);
+        drawerX.set(
+          reducedMotion
+            ? withTiming(open ? DW : 0, { duration: 160 })
+            : withSpring(open ? DW : 0, { ...SPRING, overshootClamping: true, velocity: e.velocityX }),
+        );
+        if (open !== wasOpen) scheduleOnRN(setListOpen, open);
       })
       .onFinalize((_e, success) => {
         if (!success && drawerX.get() !== (listOpenSV.get() ? DW : 0)) {
@@ -1167,12 +1186,7 @@ function ChatInner() {
             accessibilityLabel="Selecionar bot e modelo"
           >
             <GlassSurface isInteractive style={s.botPill}>
-              <View
-                style={[
-                  s.statusDot,
-                  { backgroundColor: activeLimit ? t.danger : live ? t.warn : t.ok },
-                ]}
-              />
+              <PulseDot color={activeLimit ? t.danger : live ? t.warn : t.ok} size={8} active={Boolean(live) && !activeLimit} />
               <ProvIcon id={info?.provider || providers.data?.defaultProvider || 'claude'} size={15} />
               <View style={s.pillTxt}>
                 <Text style={[s.headTitle, { color: t.text }]} numberOfLines={1}>
@@ -1333,6 +1347,7 @@ function ChatInner() {
       <ChatListSheet
         visible={showList}
         x={drawerX}
+        openSV={listOpenSV}
         width={DW}
         bottomOffset={Platform.OS === 'web' ? 0 : Math.max(insets.bottom, Platform.OS === 'ios' ? 84 : 0)}
         onClose={() => setShowList(false)}
@@ -1384,7 +1399,10 @@ function ChatInner() {
               data={reversed}
               inverted
               keyExtractor={(m) => m.id}
-              renderItem={({ item }) => (
+              renderItem={({ item }) => {
+                const fresh = knownMsgs.current.ready && !knownMsgs.current.ids.has(item.id);
+                return (
+                <Animated.View entering={fresh && !reducedMotion ? enterSoftInverted : undefined}>
                 <MessageItem
                   m={item}
                   chatId={current || ''}
@@ -1394,7 +1412,9 @@ function ChatInner() {
                   retryText={retryTexts[item.id] ?? null}
                   actions={actions}
                 />
-              )}
+                </Animated.View>
+                );
+              }}
               ListHeaderComponent={listHeader}
               ListFooterComponent={
                 msgSearch && !shown.length ? (

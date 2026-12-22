@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { DockProvider, useDock } from '@/lib/dock';
 import { ThemeProvider, useTheme } from '@/constants/theme';
+import { ThemeFade } from '@/components/motion';
 import { ScreenErrorBoundary } from '@/components/ErrorBoundary';
 
 function Gate() {
@@ -61,6 +62,7 @@ function ThemedRoot() {
       <ScreenErrorBoundary>
         <Gate />
       </ScreenErrorBoundary>
+      <ThemeFade />
     </>
   );
 }

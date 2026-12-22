@@ -1,4 +1,5 @@
 // Projetos: agrupam conversas por repositório/pasta com instruções e variáveis de ambiente criptografadas.
+import { withStagger } from '@/components/motion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -213,7 +214,7 @@ function Inner() {
       <FlatList
         data={filtered}
         keyExtractor={(p) => p.id}
-        renderItem={renderItem}
+        renderItem={withStagger(renderItem)}
         ListHeaderComponent={header}
         ListEmptyComponent={projectsL.data ? (
           <Empty icon="folder-open-outline" tone="muted" title={tab === 'archived' ? 'Nenhum projeto arquivado.' : 'Nenhum projeto ainda'} text={tab === 'archived' ? undefined : 'Crie um projeto para isolar código, instruções e variáveis de ambiente por repositório ou pasta.'}>

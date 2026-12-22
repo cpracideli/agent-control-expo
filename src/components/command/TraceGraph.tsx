@@ -6,7 +6,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Reanimated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Reanimated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated';
+import { useSwipeDown } from '@/components/SwipeDownDismiss';
+import { SPRING_UI } from '@/lib/motion';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useInTab } from '@/components/TabScreenWrap';
 import Svg, { Circle, Defs, Path, Pattern, Rect } from 'react-native-svg';
@@ -20,10 +22,32 @@ import { BotMap, graphNodeTitle, spanDisplayName, spanNodeColor, stripEmoji } fr
 type Props = {
   detailId: string; spans: any[]; edges: any[]; botMap: BotMap; selectedSpanId: string | null;
   onSelectSpan: (id: string | null) => void; now: number; compact: boolean; onToggleCompact?: () => void; expandedKey?: string;
-  full?: boolean; onCloseFull?: () => void;
+  full?: boolean; onCloseFull?: () => void; dismissPan?: ReturnType<typeof Gesture.Pan>;
 };
 
 const MAX_SVG = 4096;
+
+function MaybePan({ gesture, children }: { gesture?: ReturnType<typeof Gesture.Pan>; children: React.ReactElement }) {
+  if (!gesture) return children;
+  return <GestureDetector gesture={gesture}>{children}</GestureDetector>;
+}
+
+/** Tela cheia que sobe com mola e fecha arrastando a barra de ferramentas para baixo (1:1). */
+function FullScreenSheet({ onClose, children }: { onClose: () => void; children: (pan: ReturnType<typeof Gesture.Pan>) => React.ReactNode }) {
+  const t = useTheme();
+  const { height } = useWindowDimensions();
+  const reduce = useReducedMotion();
+  const { pan, anim, y } = useSwipeDown(onClose);
+  useEffect(() => {
+    y.set(reduce ? 0 : height);
+    if (!reduce) y.set(withSpring(0, SPRING_UI));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <Reanimated.View style={[{ flex: 1, backgroundColor: t.bg, overflow: 'hidden' }, anim]}>{children(pan)}</Reanimated.View>
+    </GestureHandlerRootView>
+  );
+}
 
 function Halo({ w, h, rx }: { w: number; h: number; rx: number }) {
   const t = useTheme();
@@ -39,7 +63,7 @@ function Halo({ w, h, rx }: { w: number; h: number; rx: number }) {
   return <Animated.View pointerEvents="none" style={{ position: 'absolute', left: -4, top: -4, width: w + 8, height: h + 8, borderRadius: rx + 3, borderWidth: 2, borderColor: t.ok, opacity: a }} />;
 }
 
-export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpanId, onSelectSpan, now, compact, onToggleCompact, expandedKey = '', full = false, onCloseFull }: Props) {
+export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpanId, onSelectSpan, now, compact, onToggleCompact, expandedKey = '', full = false, onCloseFull, dismissPan }: Props) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const inTab = useInTab();
@@ -212,6 +236,7 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
       </ScrollView>
       </GestureDetector>
 
+      <MaybePan gesture={full ? dismissPan : undefined}>
       <GlassSurface style={[s.controls, { top: full ? insets.top + 8 : 10 }]}>
         {onToggleCompact ? (
           <Pressable
@@ -240,13 +265,16 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
         <IconBtn icon={full ? 'close' : 'expand-outline'} sf={full ? 'xmark' : 'arrow.up.left.and.arrow.down.right'} size={16}
           label={full ? 'Fechar tela cheia' : 'Tela cheia'} onPress={() => { haptic.light(); if (full) onCloseFull?.(); else setFullOpen(true); }} />
       </GlassSurface>
+      </MaybePan>
       {!full && fullOpen ? (
-        <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={() => setFullOpen(false)} statusBarTranslucent>
-          <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.bg }}>
-            <TraceGraph detailId={detailId} spans={spans} edges={edges} botMap={botMap} selectedSpanId={selectedSpanId}
-              onSelectSpan={(id) => { if (id) setFullOpen(false); onSelectSpan(id); }} now={now} compact={compact} onToggleCompact={onToggleCompact} expandedKey={expandedKey}
-              full onCloseFull={() => setFullOpen(false)} />
-          </GestureHandlerRootView>
+        <Modal visible transparent animationType="none" onRequestClose={() => setFullOpen(false)} statusBarTranslucent>
+          <FullScreenSheet onClose={() => setFullOpen(false)}>
+            {(dismissPan) => (
+              <TraceGraph detailId={detailId} spans={spans} edges={edges} botMap={botMap} selectedSpanId={selectedSpanId}
+                onSelectSpan={(id) => { if (id) setFullOpen(false); onSelectSpan(id); }} now={now} compact={compact} onToggleCompact={onToggleCompact} expandedKey={expandedKey}
+                full onCloseFull={() => setFullOpen(false)} dismissPan={dismissPan} />
+            )}
+          </FullScreenSheet>
         </Modal>
       ) : null}
     </View>

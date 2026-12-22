@@ -1,8 +1,7 @@
 // Folhas e modais do Chat: lista de conversas, modelo/provedor/esforço, menu "mais", ações, limites, tarefas, captura, desfazer.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   Keyboard,
   Platform,
   Pressable,
@@ -18,7 +17,21 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import { scheduleOnRN } from 'react-native-worklets';
-import Animated, { cancelAnimation, interpolate, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
+import Animated, {
+  FadeIn,
+  FadeOut,
+  LinearTransition,
+  cancelAnimation,
+  interpolate,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { PressableScale, PulseDot } from '@/components/motion';
+import { EASE_OUT, SPRING_UI, clampRubber, enterStagger, project } from '@/lib/motion';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { Input, SegmentedControl } from '@/components/ui';
@@ -58,9 +71,35 @@ function dayGroup(iso?: string) {
   return 'Anteriores';
 }
 
+type ViewRef = React.ComponentRef<typeof View>;
+
+// Popover que cresce a partir da origem (botão), 170ms easeOut; some com fade curto.
+function popEnter() {
+  'worklet';
+  const cfg = { duration: 170, easing: EASE_OUT };
+  return {
+    initialValues: { opacity: 0, transform: [{ scale: 0.92 }] },
+    animations: { opacity: withTiming(1, cfg), transform: [{ scale: withTiming(1, cfg) }] },
+  };
+}
+
+function PopoverCard({ style, children }: { style: any; children: React.ReactNode }) {
+  const reduce = useReducedMotion();
+  return (
+    <Animated.View
+      entering={reduce ? undefined : Platform.OS === 'web' ? FadeIn.duration(150) : popEnter}
+      exiting={reduce ? undefined : FadeOut.duration(110)}
+      style={style}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 export function ChatListSheet({
   visible,
   x,
+  openSV,
   width: W,
   bottomOffset,
   onClose,
@@ -83,6 +122,7 @@ export function ChatListSheet({
 }: {
   visible: boolean;
   x: SharedValue<number>;
+  openSV: SharedValue<boolean>;
   width: number;
   bottomOffset: number;
   onClose: () => void;
@@ -111,6 +151,30 @@ export function ChatListSheet({
   const [proj, setProj] = useState('');
   const [menuFor, setMenuFor] = useState<Chat | null>(null);
   const [panel, setPanel] = useState<null | 'filter' | 'more'>(null);
+  const [anchor, setAnchor] = useState<{ top?: number; bottom?: number; right: number; up: boolean } | null>(null);
+  const rootRef = useRef<ViewRef>(null);
+  const filterBtnRef = useRef<ViewRef>(null);
+  const moreBtnRef = useRef<ViewRef>(null);
+  // Abre o popover ancorado logo abaixo do botão que o disparou (coordenadas relativas ao drawer).
+  const openPanel = (which: 'filter' | 'more', ref: React.RefObject<ViewRef | null>) => {
+    const btn = ref.current;
+    const root = rootRef.current;
+    if (!btn || !root || typeof (btn as any).measureInWindow !== 'function') {
+      setAnchor(null);
+      setPanel(which);
+      return;
+    }
+    root.measureInWindow((rx, ry, rw, rh) => {
+      btn.measureInWindow((bx, by, bw, bh) => {
+        const right = Math.max(8, rx + rw - (bx + bw) - 4);
+        const below = by - ry + bh + 6;
+        // Sem espaço abaixo (rodapé de vidro), abre para cima a partir do botão.
+        if (below + 300 > rh - 90) setAnchor({ bottom: ry + rh - by + 6, right, up: true });
+        else setAnchor({ top: below, right, up: false });
+        setPanel(which);
+      });
+    });
+  };
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [kb, setKb] = useState(0);
   const [prevVisible, setPrevVisible] = useState(visible);
@@ -184,32 +248,39 @@ export function ChatListSheet({
 
   // Fechar arrastando o próprio drawer para a esquerda (1:1 com o dedo).
   const startX = useSharedValue(0);
+  const reduce = useReducedMotion();
   const closePan = useMemo(
     () =>
       Gesture.Pan()
-        .activeOffsetX(-18)
-        .failOffsetY([-14, 14])
+        .activeOffsetX([-8, 8])
+        .failOffsetY([-12, 12])
         .onBegin(() => {
           cancelAnimation(x);
           startX.set(x.get());
         })
         .onUpdate((e) => {
-          x.set(Math.max(0, Math.min(W, startX.get() + e.translationX)));
+          x.set(clampRubber(startX.get() + e.translationX, 0, W, 90));
         })
         .onEnd((e) => {
-          if (x.get() + e.velocityX * 0.15 < W / 2) scheduleOnRN(onClose);
-          else x.set(withSpring(W, { damping: 30, stiffness: 300, mass: 0.9, velocity: e.velocityX }));
+          const open = x.get() + project(e.velocityX) > W / 2;
+          openSV.set(open);
+          x.set(
+            reduce
+              ? withTiming(open ? W : 0, { duration: 160 })
+              : withSpring(open ? W : 0, { ...SPRING_UI, overshootClamping: true, velocity: e.velocityX }),
+          );
+          if (!open) scheduleOnRN(onClose);
         })
         .onFinalize((_e, ok) => {
-          if (!ok) x.set(withSpring(W, { damping: 30, stiffness: 300, mass: 0.9 }));
+          if (!ok && x.get() !== (openSV.get() ? W : 0)) x.set(withSpring(openSV.get() ? W : 0, SPRING_UI));
         }),
-    [W, onClose, x, startX],
+    [W, onClose, x, startX, openSV, reduce],
   );
 
   const footerBottom = kb > 0 ? kb + 8 : Math.max(bottomOffset - 8, insets.bottom) + 8;
   const contentW = W - 8;
 
-  const renderItem = ({ item }: { item: DrawerItem }) => {
+  const renderItem = ({ item, index }: { item: DrawerItem; index: number }) => {
     if (item.k === 'head') {
       const isGroup = !item.toggle;
       const isRecent = item.key === 'h-rec';
@@ -244,10 +315,11 @@ export function ChatListSheet({
           <View style={{ flex: 1 }} />
           {isRecent ? (
             <Pressable
+              ref={filterBtnRef}
               hitSlop={10}
               onPress={() => {
                 glassHaptic.selection();
-                setPanel('filter');
+                openPanel('filter', filterBtnRef);
               }}
               accessibilityLabel="Filtrar conversas"
               style={{ marginRight: item.toggle ? 14 : 0 }}
@@ -266,7 +338,9 @@ export function ChatListSheet({
     const live = isLiveSession(c);
     const dot = c.pendingPrompt ? t.danger : c.running ? '#ff9f0a' : live ? '#30d158' : c.unread && !active ? t.warn : null;
     return (
-      <Pressable
+      <Animated.View entering={enterStagger(index, reduce)}>
+      <PressableScale
+        scaleTo={0.98}
         onPress={() => {
           glassHaptic.selection();
           onSelect(c.id);
@@ -288,11 +362,16 @@ export function ChatListSheet({
         <Text style={[s.dTitle, { color: t.text }]} numberOfLines={1}>
           {c.title || 'Nova conversa'}
         </Text>
-        {dot ? <View style={[s.dot, { backgroundColor: dot }]} accessibilityLabel={c.running ? 'rodando' : live ? 'ao vivo' : 'novo'} /> : null}
+        {dot ? (
+          <View accessibilityLabel={c.running ? 'rodando' : live ? 'ao vivo' : 'novo'}>
+            <PulseDot color={dot} size={7} active={Boolean(c.running || (live && !c.pendingPrompt))} />
+          </View>
+        ) : null}
         <View style={{ opacity: 0.55 }}>
           <ProvIcon id={c.provider} size={14} />
         </View>
-      </Pressable>
+      </PressableScale>
+      </Animated.View>
     );
   };
 
@@ -339,26 +418,29 @@ export function ChatListSheet({
       pointerEvents={visible ? 'auto' : 'none'}
     >
       <GestureDetector gesture={Gesture.Simultaneous(closePan, Gesture.Native())}>
-        <View style={{ flex: 1, width: contentW, paddingTop: insets.top + 8 }}>
+        <View ref={rootRef} collapsable={false} style={{ flex: 1, width: contentW, paddingTop: insets.top + 8 }}>
           <View style={s.dTop}>
             <Text style={[s.dBig, { color: t.text, fontFamily: SERIF }]} numberOfLines={1} adjustsFontSizeToFit>
               Conversas
             </Text>
-            <Pressable
+            <PressableScale
+              ref={moreBtnRef}
+              scaleTo={0.94}
               onPress={() => {
                 glassHaptic.light();
-                setPanel('more');
+                openPanel('more', moreBtnRef);
               }}
               accessibilityLabel="Mais opções"
             >
               <GlassSurface isInteractive style={s.circle}>
                 <NativeIcon sf="ellipsis" fallback="ellipsis-horizontal" size={18} color={t.text} />
               </GlassSurface>
-            </Pressable>
+            </PressableScale>
           </View>
 
           <View style={{ paddingHorizontal: 10, paddingTop: 6 }}>
-            <Pressable
+            <PressableScale
+              scaleTo={0.98}
               onPress={() => {
                 glassHaptic.light();
                 onNew(proj);
@@ -367,8 +449,9 @@ export function ChatListSheet({
             >
               <NativeIcon sf="square.and.pencil" fallback="create-outline" size={20} color={t.text} />
               <Text style={[s.dTitle, { color: t.text }]}>Nova conversa</Text>
-            </Pressable>
-            <Pressable
+            </PressableScale>
+            <PressableScale
+              scaleTo={0.98}
               onPress={() => {
                 glassHaptic.light();
                 onProjects();
@@ -377,11 +460,12 @@ export function ChatListSheet({
             >
               <NativeIcon sf="folder" fallback="folder-outline" size={20} color={t.text} />
               <Text style={[s.dTitle, { color: t.text }]}>Projetos</Text>
-            </Pressable>
+            </PressableScale>
           </View>
 
-          <FlatList
+          <Animated.FlatList
             data={items}
+            itemLayoutAnimation={reduce || Platform.OS === 'web' ? undefined : LinearTransition.duration(220).easing(EASE_OUT)}
             keyExtractor={(it) => it.key}
             renderItem={renderItem}
             style={{ flex: 1 }}
@@ -399,7 +483,8 @@ export function ChatListSheet({
 
           {/* rodapé flutuante de vidro */}
           <View style={[s.dFooter, { bottom: footerBottom }]} pointerEvents="box-none">
-            <Pressable
+            <PressableScale
+              scaleTo={0.94}
               onPress={() => {
                 glassHaptic.light();
                 onSettings();
@@ -409,7 +494,7 @@ export function ChatListSheet({
               <GlassSurface isInteractive style={s.circle46}>
                 <NativeIcon sf="gearshape" fallback="settings-outline" size={21} color={t.text} />
               </GlassSurface>
-            </Pressable>
+            </PressableScale>
             <GlassSurface style={s.pill}>
               <TextInput
                 value={q}
@@ -423,7 +508,8 @@ export function ChatListSheet({
                 autoCorrect={false}
               />
             </GlassSurface>
-            <Pressable
+            <PressableScale
+              scaleTo={0.94}
               onPress={() => {
                 glassHaptic.light();
                 onNew(proj);
@@ -432,16 +518,20 @@ export function ChatListSheet({
               style={[s.circle46, { backgroundColor: t.isDark ? '#f2f2f4' : '#1a1a1c', alignItems: 'center', justifyContent: 'center' }]}
             >
               <NativeIcon sf="square.and.pencil" fallback="create-outline" size={21} color={t.isDark ? '#1a1a1c' : '#ffffff'} />
-            </Pressable>
+            </PressableScale>
           </View>
 
           {panel ? (
             <View style={[StyleSheet.absoluteFill, { zIndex: 30 }]}>
               <Pressable style={StyleSheet.absoluteFill} onPress={() => setPanel(null)} accessibilityLabel="Fechar" />
-              <View
+              <PopoverCard
                 style={[
                   s.pop,
-                  panel === 'filter' ? { top: insets.top + 190 } : { top: insets.top + 56 },
+                  anchor
+                    ? { top: anchor.top, bottom: anchor.bottom, right: anchor.right, transformOrigin: anchor.up ? 'bottom right' : 'top right' }
+                    : panel === 'filter'
+                      ? { top: insets.top + 190 }
+                      : { top: insets.top + 56 },
                   { backgroundColor: panelBg, borderColor: hairline },
                 ]}
               >
@@ -459,7 +549,7 @@ export function ChatListSheet({
                           : null,
                       ]}
                 </ScrollView>
-              </View>
+              </PopoverCard>
             </View>
           ) : null}
 

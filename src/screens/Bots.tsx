@@ -1,4 +1,5 @@
 // Bots: lista por time, busca, favoritos, ficha com avatar animado, edição, memória, histórico, templates e importação.
+import { withStagger } from '@/components/motion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -319,9 +320,9 @@ function Inner() {
         data={rows}
         keyExtractor={(r) => r.key}
         ListHeaderComponent={header}
-        renderItem={({ item: r }) => r.type === 'team'
+        renderItem={withStagger(({ item: r }: { item: (typeof rows)[number] }) => r.type === 'team'
           ? <SectionHeader title={r.team} right={<Badge small>{String(r.count)}</Badge>} />
-          : renderBot(r.bot)}
+          : renderBot(r.bot))}
         ListEmptyComponent={bots.data ? (
           <View style={{ alignItems: 'center', gap: 8, marginTop: 30 }}>
             <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }}>{ql ? `Nenhum bot encontrado para "${q}"` : 'Nenhum bot neste time'}</Text>

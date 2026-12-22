@@ -1,5 +1,6 @@
 // Peças de UI das telas operacionais adaptadas ao Liquid Glass iOS 26 com useTheme().
 import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
+import { PressableScale, Shimmer } from '@/components/motion';
 import {
   ActivityIndicator,
   Alert,
@@ -203,7 +204,7 @@ export function IconBtn({
 }) {
   const t = useTheme();
   return (
-    <Pressable
+    <PressableScale scaleTo={0.92}
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={8}
@@ -220,7 +221,7 @@ export function IconBtn({
       ]}
     >
       <NativeIcon sf={sf || iconToSf(icon)} fallback={icon} size={size} color={color ?? t.text} />
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -241,7 +242,7 @@ export function Chip({
 }) {
   const t = useTheme();
   return (
-    <Pressable
+    <PressableScale scaleTo={0.96}
       onPress={() => {
         glassHaptic.selection();
         onPress?.();
@@ -269,7 +270,7 @@ export function Chip({
       <Text style={[k.chipText, { color: on ? t.accentText : t.text }]} numberOfLines={1}>
         {label}
       </Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -303,7 +304,7 @@ export function SmallBtn({
           : t.sunken;
   const fg = variant === 'ghost' ? t.text : t.accentText;
   return (
-    <Pressable
+    <PressableScale
       disabled={disabled || busy}
       onPress={() => {
         if (variant === 'danger' || variant === 'warn') glassHaptic.warning();
@@ -316,7 +317,6 @@ export function SmallBtn({
         {
           backgroundColor: bg,
           opacity: disabled ? 0.45 : pressed ? 0.76 : 1,
-          transform: [{ scale: pressed ? 0.97 : 1 }],
         },
       ]}
     >
@@ -326,7 +326,7 @@ export function SmallBtn({
         <NativeIcon sf={sf || iconToSf(icon)} fallback={icon} size={14} color={fg} weight="semibold" />
       ) : null}
       {label ? <Text style={{ color: fg, fontWeight: '600', fontSize: 13.5 }}>{label}</Text> : null}
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -429,12 +429,9 @@ export function Empty({
 export function Skeleton({ rows = 2, height = 56 }: { rows?: number; height?: number }) {
   const t = useTheme();
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: 8 }} accessibilityLabel="Carregando" accessibilityRole="progressbar">
       {Array.from({ length: rows }, (_, i) => (
-        <View
-          key={i}
-          style={{ height, borderRadius: t.radius, backgroundColor: t.card, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, opacity: 0.6 }}
-        />
+        <Shimmer key={i} style={{ height, borderRadius: t.radius, opacity: 1 - i * 0.12 }} />
       ))}
     </View>
   );

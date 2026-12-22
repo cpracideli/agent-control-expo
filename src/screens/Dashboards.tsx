@@ -1,5 +1,6 @@
 // Páginas e Mini-Apps: lista com busca/filtros, prévia ao vivo (WebView + window.PageData), criar/editar, modelos,
 // histórico de versões, dados persistentes, link público (copiar/compartilhar) e remoção. Deep link: /dashboards?id=ID.
+import { withStagger, PulseDot } from '@/components/motion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as RN from 'react-native';
 import {
@@ -250,7 +251,7 @@ function Inner() {
       <FlatList
         data={list}
         keyExtractor={(p) => p.id}
-        renderItem={renderItem}
+        renderItem={withStagger(renderItem)}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
         contentInsetAdjustmentBehavior="automatic"
@@ -307,7 +308,7 @@ function Inner() {
             <Text style={[ops.muted, { fontFamily: mono }]} numberOfLines={1}>/p/{openPage.id} · {Math.max(1, Math.round((openPage.size || 0) / 1024))} KB</Text>
             {openPage.description ? <Text style={{ color: t.text, fontSize: 14, lineHeight: 20 }}>{openPage.description}</Text> : null}
             <View style={[kitStyles.row, { marginTop: 2 }]}>
-              <View style={[base.liveDot, { backgroundColor: t.ok }]} /><Text style={{ color: t.ok, fontSize: 12, fontWeight: '700' }}>Prévia ao vivo</Text>
+              <PulseDot color={t.ok} size={7} /><Text style={{ color: t.ok, fontSize: 12, fontWeight: '700' }}>Prévia ao vivo</Text>
             </View>
             <PagePreview page={openPage} rev={rev} onData={reload} style={{ height: 440, flex: 0 }} />
             <PageActions page={openPage} close={() => setOpenId('')} {...pageActionProps} />

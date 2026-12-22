@@ -1,5 +1,6 @@
 // Board: quadro Kanban de tarefas compartilhado entre você e os bots (Liquid Glass iOS 26).
 // Busca inline estilo iOS, SegmentedControl para status, cards inset grouped e detalhe/edição em Sheet com grabber.
+import { withStagger } from '@/components/motion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -427,7 +428,7 @@ function BoardInner() {
       <FlatList
         data={rows}
         keyExtractor={(r) => r.key}
-        renderItem={renderItem}
+        renderItem={withStagger(renderItem)}
         ListHeaderComponent={header}
         ListEmptyComponent={
           tickets.data ? (

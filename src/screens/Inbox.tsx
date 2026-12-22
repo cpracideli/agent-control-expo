@@ -1,5 +1,6 @@
 // Action Inbox ("Central de Decisões"): aprovações, nudges, rascunhos assistidos, tarefas em revisão e workflows aguardando.
 // Porte Liquid Glass iOS 26. Deep link: /inbox?draft=ID abre o rascunho em edição (ou o recibo).
+import { withStagger } from '@/components/motion';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -258,7 +259,7 @@ function InboxInner() {
         style={{ flex: 1, backgroundColor: t.bg }}
         data={rows}
         keyExtractor={(r) => r.key}
-        renderItem={renderItem}
+        renderItem={withStagger(renderItem)}
         ListHeaderComponent={header}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 40 }}

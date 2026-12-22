@@ -33,13 +33,13 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/constants/theme';
+import { clampRubber, project } from '@/lib/motion';
 import { NativeIcon, haptic } from '@/components/glass';
 
 const AnimatedRNGHScrollView = Animated.createAnimatedComponent(RNGHScrollView);
 
 const DISMISS_DISTANCE = 110;
 const DISMISS_VELOCITY = 650;
-const RUBBER_BAND_FACTOR = 0.16;
 
 const OPEN_SPRING = {
   damping: 26,
@@ -264,8 +264,8 @@ export function DraggableSheet({
   const headerPan = useMemo(
     () =>
       Gesture.Pan()
-        .activeOffsetY([-5, 5])
-        .failOffsetX([-28, 28])
+        .activeOffsetY([-4, 4])
+        .failOffsetX([-24, 24])
         .onBegin(() => {
           cancelAnimation(translateY);
           closing.set(false);
@@ -274,11 +274,16 @@ export function DraggableSheet({
         })
         .onUpdate((e) => {
           const next = startY.get() + e.translationY;
-          translateY.set(next >= 0 ? next : next * RUBBER_BAND_FACTOR);
+          translateY.set(clampRubber(next, 0, Infinity, 160));
         })
         .onEnd((e) => {
           headerDidEnd.set(true);
-          const shouldClose = translateY.get() > DISMISS_DISTANCE || e.velocityY > DISMISS_VELOCITY;
+          const projected = translateY.get() + project(e.velocityY);
+          const shouldClose =
+            e.velocityY > -200 &&
+            (translateY.get() > DISMISS_DISTANCE ||
+              e.velocityY > DISMISS_VELOCITY ||
+              projected > Math.min(sheetHeight.get() * 0.5, 320));
           if (shouldClose) {
             closing.set(true);
             if (hasBeforeClose) {
@@ -346,8 +351,8 @@ export function DraggableSheet({
     () =>
       Gesture.Pan()
         .enabled(bodyPanEnabled)
-        .activeOffsetY(12)
-        .failOffsetX([-24, 24])
+        .activeOffsetY(6)
+        .failOffsetX([-20, 20])
         .onBegin(() => {
           bodyDragging.set(false);
           bodyDidEnd.set(false);
@@ -367,7 +372,7 @@ export function DraggableSheet({
           if (next >= 0) {
             translateY.set(next);
           } else if (dragBody && !scroll) {
-            translateY.set(next * RUBBER_BAND_FACTOR);
+            translateY.set(clampRubber(next, 0, Infinity, 160));
           } else {
             translateY.set(0);
           }
@@ -376,7 +381,12 @@ export function DraggableSheet({
           if (scroll && !bodyDragging.get()) return;
           bodyDidEnd.set(true);
           bodyDragging.set(false);
-          const shouldClose = translateY.get() > DISMISS_DISTANCE || e.velocityY > DISMISS_VELOCITY;
+          const projected = translateY.get() + project(e.velocityY);
+          const shouldClose =
+            e.velocityY > -200 &&
+            (translateY.get() > DISMISS_DISTANCE ||
+              e.velocityY > DISMISS_VELOCITY ||
+              projected > Math.min(sheetHeight.get() * 0.5, 320));
           if (shouldClose) {
             closing.set(true);
             if (hasBeforeClose) {
@@ -455,7 +465,7 @@ export function DraggableSheet({
   });
 
   const scrimStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(translateY.get(), [0, 360], [1, 0], Extrapolation.CLAMP),
+    opacity: interpolate(translateY.get(), [0, Math.max(sheetHeight.get(), 240)], [1, 0], Extrapolation.CLAMP),
   }));
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
