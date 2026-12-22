@@ -16,12 +16,14 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
+  interpolate,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -982,8 +984,7 @@ function ChatInner() {
 
   // ---------- gestos nativos para abrir menus ----------
   const anyModalOpen = Boolean(
-    showList ||
-      showModel ||
+    showModel ||
       showMore ||
       menu ||
       renaming ||
@@ -999,9 +1000,23 @@ function ChatInner() {
   const pillPullY = useSharedValue(0);
   const pillDidEnd = useSharedValue(false);
 
-  const openConversationsByGesture = useCallback(() => {
-    glassHaptic.light();
-    setShowList(true);
+  // ---------- drawer de Conversas (empurra a tela do chat) ----------
+  const { width: winW } = useWindowDimensions();
+  const DW = Math.round(winW * 0.82);
+  const drawerX = useSharedValue(0); // 0 = fechado, DW = aberto
+  const drawerStart = useSharedValue(0);
+  const listOpenSV = useSharedValue(false);
+  const SPRING = { damping: 30, stiffness: 300, mass: 0.9 } as const;
+
+  useEffect(() => {
+    listOpenSV.set(showList);
+    if (showList) Keyboard.dismiss();
+    drawerX.set(withSpring(showList ? DW : 0, SPRING));
+  }, [showList, DW]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const setListOpen = useCallback((v: boolean) => {
+    if (v) glassHaptic.light();
+    setShowList(v);
   }, []);
 
   const openMoreByGesture = useCallback(() => {
@@ -1009,26 +1024,57 @@ function ChatInner() {
     setShowMore(true);
   }, []);
 
+  // Pan 1:1: abre arrastando para a direita (com a lista fechada), fecha arrastando para a esquerda (aberta).
+  const makeDrawerPan = (allowMore: boolean) =>
+    Gesture.Pan()
+      .enabled(!anyModalOpen)
+      .activeOffsetX(allowMore ? [-42, 24] : [-16, 400])
+      .failOffsetY([-14, 14])
+      .onBegin(() => {
+        cancelAnimation(drawerX);
+        drawerStart.set(drawerX.get());
+      })
+      .onUpdate((e) => {
+        drawerX.set(Math.max(0, Math.min(DW, drawerStart.get() + e.translationX)));
+      })
+      .onEnd((e) => {
+        const wasOpen = listOpenSV.get();
+        if (allowMore && !wasOpen && drawerX.get() < 1 && (e.translationX < -56 || e.velocityX < -550)) {
+          scheduleOnRN(openMoreByGesture);
+          return;
+        }
+        const projected = drawerX.get() + e.velocityX * 0.15;
+        const open = projected > DW / 2;
+        if (open === wasOpen) {
+          drawerX.set(withSpring(open ? DW : 0, { ...SPRING, velocity: e.velocityX }));
+        } else {
+          scheduleOnRN(setListOpen, open);
+        }
+      })
+      .onFinalize((_e, success) => {
+        if (!success && drawerX.get() !== (listOpenSV.get() ? DW : 0)) {
+          drawerX.set(withSpring(listOpenSV.get() ? DW : 0, SPRING));
+        }
+      });
+
+  const chatSwipeGesture = makeDrawerPan(true);
+  const closeSwipeGesture = makeDrawerPan(false);
+
+  const pushStyle = useAnimatedStyle(() => ({
+    borderColor: drawerX.get() > 1 ? 'rgba(255,255,255,0.12)' : 'transparent',
+    borderRadius: interpolate(drawerX.get(), [0, DW * 0.25, DW], [0, 24, 40], 'clamp'),
+    transform: [
+      { translateX: drawerX.get() },
+      { scale: interpolate(drawerX.get(), [0, DW], [1, 0.95], 'clamp') },
+    ],
+  }));
+  const dimStyle = useAnimatedStyle(() => ({ opacity: interpolate(drawerX.get(), [0, DW], [0, 1], 'clamp') }));
+
   const openModelByGesture = useCallback(() => {
     if (!info) return;
     glassHaptic.light();
     setShowModel(true);
   }, [info]);
-
-  const chatSwipeGesture = useMemo(() => {
-    const pan = Gesture.Pan()
-      .enabled(!anyModalOpen)
-      .activeOffsetX([-42, 42])
-      .failOffsetY([-12, 12])
-      .onEnd((e) => {
-        if (e.translationX > 56 || e.velocityX > 550) {
-          scheduleOnRN(openConversationsByGesture);
-        } else if (e.translationX < -56 || e.velocityX < -550) {
-          scheduleOnRN(openMoreByGesture);
-        }
-      });
-    return Gesture.Simultaneous(pan, Gesture.Native());
-  }, [anyModalOpen, openConversationsByGesture, openMoreByGesture]);
 
   const headerPullGesture = useMemo(
     () =>
@@ -1283,7 +1329,51 @@ function ChatInner() {
   );
 
   return (
-    <View style={[s.root, { backgroundColor: t.bg }]}>
+    <View style={[s.root, { backgroundColor: t.isDark ? '#1a1a1c' : '#f2f2f5', overflow: 'hidden' }]}>
+      <ChatListSheet
+        visible={showList}
+        x={drawerX}
+        width={DW}
+        bottomOffset={Platform.OS === 'web' ? 0 : Math.max(insets.bottom, Platform.OS === 'ios' ? 84 : 0)}
+        onClose={() => setShowList(false)}
+        chats={webChats}
+        current={current}
+        bots={botsById}
+        projects={projectsL.data || []}
+        loading={chats.loading}
+        onRefresh={chats.reload}
+        onSelect={select}
+        onNew={(pid) => {
+          setShowList(false);
+          newChat(pid || '');
+        }}
+        onRename={(c) => {
+          setShowList(false);
+          setTimeout(() => setRenaming(c), 300);
+        }}
+        onDelete={remove}
+        onTogglePin={togglePin}
+        onToggleArchive={toggleArchive}
+        onMove={(c) => {
+          setShowList(false);
+          setTimeout(() => setMoveChat(c), 300);
+        }}
+        onClearAll={clearAll}
+        onSettings={() => {
+          setShowList(false);
+          navigateScreen('more');
+        }}
+        onProjects={() => {
+          setShowList(false);
+          navigateScreen('projects');
+        }}
+      />
+      <Animated.View
+        style={[
+          { flex: 1, backgroundColor: t.bg, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
+          pushStyle,
+        ]}
+      >
       <GestureDetector gesture={chatSwipeGesture}>
         <View collapsable={false} style={{ flex: 1 }}>
           {!messages.length && !live ? (
@@ -1496,33 +1586,19 @@ function ChatInner() {
         </View>
       </KeyboardAvoidingView>
 
-      <ChatListSheet
-        visible={showList}
-        onClose={() => setShowList(false)}
-        chats={webChats}
-        current={current}
-        bots={botsById}
-        projects={projectsL.data || []}
-        loading={chats.loading}
-        onRefresh={chats.reload}
-        onSelect={select}
-        onNew={(pid) => {
-          setShowList(false);
-          newChat(pid || '');
-        }}
-        onRename={(c) => {
-          setShowList(false);
-          setTimeout(() => setRenaming(c), 300);
-        }}
-        onDelete={remove}
-        onTogglePin={togglePin}
-        onToggleArchive={toggleArchive}
-        onMove={(c) => {
-          setShowList(false);
-          setTimeout(() => setMoveChat(c), 300);
-        }}
-        onClearAll={clearAll}
-      />
+      <GestureDetector gesture={closeSwipeGesture}>
+        <Animated.View
+          pointerEvents={showList ? 'auto' : 'none'}
+          style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.38)' }, dimStyle]}
+        >
+          <Pressable
+            style={{ flex: 1 }}
+            onPress={() => setShowList(false)}
+            accessibilityLabel="Fechar conversas"
+          />
+        </Animated.View>
+      </GestureDetector>
+      </Animated.View>
       <ModelPickerSheet
         visible={showModel}
         chat={info}

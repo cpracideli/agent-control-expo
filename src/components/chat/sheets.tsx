@@ -1,11 +1,10 @@
-/* eslint-disable react-hooks/immutability -- shared values do Reanimated são mutados em worklets por design */
 // Folhas e modais do Chat: lista de conversas, modelo/provedor/esforço, menu "mais", ações, limites, tarefas, captura, desfazer.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
-  useWindowDimensions,
   FlatList,
+  Keyboard,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,17 +15,17 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Ionicons } from '@expo/vector-icons';
 import { scheduleOnRN } from 'react-native-worklets';
-import Animated, { Easing, interpolate, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, interpolate, useAnimatedStyle, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { useTheme } from '@/constants/theme';
-import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
+import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { Input, SegmentedControl } from '@/components/ui';
 import { chatApi, type Bot, type Chat, type Message } from '@/lib/chat/bridge';
 import {
   channelLabel,
   chatActivity,
-  chatChannel,
   isLiveSession,
   linkedChannels,
   matchesChannel,
@@ -38,111 +37,32 @@ import { Badge, Chip, IconBtn, Label, MenuGroup, MenuRow, Sheet, SmallBtn, confi
 import { BotAvatar } from './parts';
 import { CAPTURE_KINDS, type MenuItem } from './MessageItem';
 
-const ago = (iso?: string) => {
-  if (!iso) return '';
-  const d = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (!Number.isFinite(d)) return '';
-  if (d < 60) return 'agora';
-  if (d < 3600) return Math.floor(d / 60) + ' min';
-  if (d < 86400) return Math.floor(d / 3600) + ' h';
-  if (d < 86400 * 7) return Math.floor(d / 86400) + ' d';
-  return new Date(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-};
+// ---------- drawer de Conversas ----------
+// Fica ATRÁS da tela do chat (Chat.tsx empurra o chat para a direita com `x`). Aqui só desenhamos o conteúdo.
+const SERIF = Platform.select({ ios: 'ui-serif', android: 'serif', default: 'ui-serif, Georgia, serif' }) as string;
 
-// ---------- drawer lateral (esquerda) ----------
-// Desliza da borda esquerda (~85% da largura), backdrop acoplado ao deslocamento; fecha arrastando para a esquerda ou tocando fora.
-function SideDrawer({ visible, title, onClose, right, children }: {
-  visible: boolean;
-  title: string;
-  onClose: () => void;
-  right?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  const t = useTheme();
-  const insets = useSafeAreaInsets();
-  const { width: winW } = useWindowDimensions();
-  const W = Math.round(winW * 0.85);
-  const [mounted, setMounted] = useState(visible);
-  const x = useSharedValue(-W); // 0 = aberto, -W = fechado
-  const unmount = useCallback(() => setMounted(false), []);
+type DrawerItem =
+  | { k: 'head'; key: string; label: string; collapsed: boolean; toggle: boolean }
+  | { k: 'row'; key: string; chat: Chat; pinned: boolean };
 
-  useEffect(() => {
-    if (visible) {
-      setMounted(true); // eslint-disable-line react-hooks/set-state-in-effect
-      x.value = -W;
-      x.value = withTiming(0, { duration: 280, easing: Easing.out(Easing.cubic) });
-    } else if (mounted) {
-      x.value = withTiming(-W, { duration: 220, easing: Easing.in(Easing.cubic) }, (fin) => {
-        if (fin) scheduleOnRN(unmount);
-      });
-    }
-  }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const pan = useMemo(
-    () =>
-      Gesture.Pan()
-        .activeOffsetX(-12)
-        .failOffsetY([-16, 16])
-        .onUpdate((e) => {
-          x.value = Math.min(0, e.translationX);
-        })
-        .onEnd((e) => {
-          if (e.translationX < -W * 0.28 || e.velocityX < -600) scheduleOnRN(onClose);
-          else x.value = withSpring(0, { damping: 28, stiffness: 320 });
-        }),
-    [W, onClose, x],
-  );
-
-  const panelStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-  const scrimStyle = useAnimatedStyle(() => ({ opacity: interpolate(x.value, [-W, 0], [0, 1], 'clamp') }));
-
-  if (!mounted) return null;
-  return (
-    <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
-      <GestureHandlerRootView style={{ flex: 1 }}>
-        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.42)' }, scrimStyle]}>
-          <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel="Fechar conversas" />
-        </Animated.View>
-        <GestureDetector gesture={pan}>
-          <Animated.View
-            style={[
-              {
-                position: 'absolute',
-                top: 0,
-                bottom: 0,
-                left: 0,
-                width: W,
-                backgroundColor: t.bg,
-                borderTopRightRadius: 28,
-                borderBottomRightRadius: 28,
-                borderRightWidth: StyleSheet.hairlineWidth,
-                borderColor: t.border,
-                overflow: 'hidden',
-                paddingTop: insets.top + 6,
-                shadowColor: '#000',
-                shadowOpacity: 0.35,
-                shadowRadius: 24,
-                shadowOffset: { width: 6, height: 0 },
-              },
-              panelStyle,
-            ]}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 18, paddingRight: 10, paddingBottom: 4, gap: 2 }}>
-              <Text style={{ flex: 1, color: t.text, fontSize: 19, fontWeight: '700', letterSpacing: -0.3 }}>{title}</Text>
-              {right}
-              <IconBtn icon="close" size={17} color={t.muted} label="Fechar" onPress={onClose} />
-            </View>
-            {children}
-          </Animated.View>
-        </GestureDetector>
-      </GestureHandlerRootView>
-    </Modal>
-  );
+function dayGroup(iso?: string) {
+  if (!iso) return 'Anteriores';
+  const d = new Date(iso);
+  const now = new Date();
+  const sod = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const ts = d.getTime();
+  if (!Number.isFinite(ts)) return 'Anteriores';
+  if (ts >= sod) return 'Hoje';
+  if (ts >= sod - 86400000) return 'Ontem';
+  if (ts >= sod - 6 * 86400000) return 'Esta semana';
+  return 'Anteriores';
 }
 
-// ---------- lista de conversas ----------
 export function ChatListSheet({
   visible,
+  x,
+  width: W,
+  bottomOffset,
   onClose,
   chats,
   current,
@@ -158,8 +78,13 @@ export function ChatListSheet({
   onToggleArchive,
   onMove,
   onClearAll,
+  onSettings,
+  onProjects,
 }: {
   visible: boolean;
+  x: SharedValue<number>;
+  width: number;
+  bottomOffset: number;
   onClose: () => void;
   chats: Chat[];
   current: string | null;
@@ -175,43 +100,171 @@ export function ChatListSheet({
   onToggleArchive: (c: Chat) => void;
   onMove: (c: Chat) => void;
   onClearAll: () => void;
+  onSettings: () => void;
+  onProjects: () => void;
 }) {
   const t = useTheme();
+  const insets = useSafeAreaInsets();
   const [q, setQ] = useState('');
   const [archived, setArchived] = useState(false);
   const [chan, setChan] = useState('all');
   const [proj, setProj] = useState('');
   const [menuFor, setMenuFor] = useState<Chat | null>(null);
+  const [panel, setPanel] = useState<null | 'filter' | 'more'>(null);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [kb, setKb] = useState(0);
   const [prevVisible, setPrevVisible] = useState(visible);
-  const insets = useSafeAreaInsets();
   if (visible !== prevVisible) {
     setPrevVisible(visible);
-    if (!visible && menuFor) setMenuFor(null);
+    if (!visible) {
+      if (menuFor) setMenuFor(null);
+      if (panel) setPanel(null);
+    }
   }
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setKb(e.endCoordinates.height));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKb(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
   const channels = useMemo(() => linkedChannels(chats), [chats]);
   const projList = useMemo(() => (projects || []).filter((p) => p && !p.archived), [projects]);
-  const projById = useMemo(() => Object.fromEntries(projList.map((p) => [p.id, p])), [projList]);
   const archivedCount = chats.filter((c) => c.archived).length;
 
-  const list = useMemo(() => {
+  const items = useMemo<DrawerItem[]>(() => {
     const query = q.trim().toLowerCase();
-    return chats
+    const list = chats
       .filter((c) => (archived ? Boolean(c.archived) : !c.archived))
       .filter((c) => matchesChannel(c, channels.length ? chan : 'all'))
       .filter((c) => !proj || (c.projectId || '') === proj)
       .filter((c) => !query || (c.title || '').toLowerCase().includes(query))
-      .sort(
-        (a, b) =>
-          Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
-          String(chatActivity(b)).localeCompare(String(chatActivity(a))),
-      );
-  }, [chats, q, archived, chan, proj, channels.length]);
+      .sort((a, b) => String(chatActivity(b)).localeCompare(String(chatActivity(a))));
+    const out: DrawerItem[] = [];
+    const pinned = archived ? [] : list.filter((c) => c.pinned);
+    const rest = archived ? list : list.filter((c) => !c.pinned);
+    if (pinned.length) {
+      out.push({ k: 'head', key: 'h-pin', label: 'Fixados', collapsed: !!collapsed.pin, toggle: true });
+      if (!collapsed.pin) pinned.forEach((c) => out.push({ k: 'row', key: c.id, chat: c, pinned: true }));
+    }
+    if (rest.length) {
+      out.push({ k: 'head', key: 'h-rec', label: archived ? 'Arquivadas' : 'Recentes', collapsed: !!collapsed.rec, toggle: true });
+      if (!collapsed.rec) {
+        let last = '';
+        rest.forEach((c) => {
+          const g = archived ? '' : dayGroup(chatActivity(c));
+          if (g && g !== last) {
+            out.push({ k: 'head', key: 'g-' + g, label: g, collapsed: false, toggle: false });
+            last = g;
+          }
+          out.push({ k: 'row', key: c.id, chat: c, pinned: false });
+        });
+      }
+    }
+    return out;
+  }, [chats, q, archived, chan, proj, channels.length, collapsed]);
 
-  const renderRow = ({ item: c }: { item: Chat }) => {
-    const ch = chatChannel(c);
-    const b = c.bot && c.bot !== 'default' ? bots[c.bot] : null;
-    const p = !proj && c.projectId ? projById[c.projectId] || c.project : null;
+  const filterTag = [
+    chan !== 'all' ? (chan === 'web' ? 'Web' : channelLabel(chan)) : '',
+    proj ? projList.find((p) => p.id === proj)?.name || 'Projeto' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const panelBg = t.isDark ? '#242427' : '#ffffff';
+  const activeBg = t.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
+  const hairline = t.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+
+  const drawerStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(x.get(), [0, W * 0.5, W], [0.4, 0.85, 1], 'clamp'),
+    transform: [{ translateX: interpolate(x.get(), [0, W], [-W * 0.12, 0], 'clamp') }],
+  }));
+
+  // Fechar arrastando o próprio drawer para a esquerda (1:1 com o dedo).
+  const startX = useSharedValue(0);
+  const closePan = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX(-18)
+        .failOffsetY([-14, 14])
+        .onBegin(() => {
+          cancelAnimation(x);
+          startX.set(x.get());
+        })
+        .onUpdate((e) => {
+          x.set(Math.max(0, Math.min(W, startX.get() + e.translationX)));
+        })
+        .onEnd((e) => {
+          if (x.get() + e.velocityX * 0.15 < W / 2) scheduleOnRN(onClose);
+          else x.set(withSpring(W, { damping: 30, stiffness: 300, mass: 0.9, velocity: e.velocityX }));
+        })
+        .onFinalize((_e, ok) => {
+          if (!ok) x.set(withSpring(W, { damping: 30, stiffness: 300, mass: 0.9 }));
+        }),
+    [W, onClose, x, startX],
+  );
+
+  const footerBottom = kb > 0 ? kb + 8 : Math.max(bottomOffset - 8, insets.bottom) + 8;
+  const contentW = W - 8;
+
+  const renderItem = ({ item }: { item: DrawerItem }) => {
+    if (item.k === 'head') {
+      const isGroup = !item.toggle;
+      const isRecent = item.key === 'h-rec';
+      return (
+        <Pressable
+          disabled={!item.toggle}
+          onPress={() => {
+            glassHaptic.selection();
+            setCollapsed((m) => ({ ...m, [item.key === 'h-pin' ? 'pin' : 'rec']: !m[item.key === 'h-pin' ? 'pin' : 'rec'] }));
+          }}
+          style={[s.dHead, isGroup && { paddingTop: 12, paddingBottom: 2 }]}
+          accessibilityRole={item.toggle ? 'button' : undefined}
+          accessibilityLabel={item.toggle ? `${item.label}, ${item.collapsed ? 'recolhido' : 'expandido'}` : undefined}
+        >
+          <Text style={[s.dHeadTxt, { color: t.muted }, isGroup && { fontSize: 12.5, opacity: 0.75 }]}>{item.label}</Text>
+          {isRecent && filterTag ? (
+            <Pressable
+              hitSlop={8}
+              onPress={() => {
+                setChan('all');
+                setProj('');
+              }}
+              style={[s.tag, { backgroundColor: activeBg }]}
+              accessibilityLabel="Limpar filtro"
+            >
+              <Text style={{ color: t.text, fontSize: 11.5, fontWeight: '500' }} numberOfLines={1}>
+                {filterTag}
+              </Text>
+              <NativeIcon sf="xmark" fallback="close" size={9} color={t.muted} />
+            </Pressable>
+          ) : null}
+          <View style={{ flex: 1 }} />
+          {isRecent ? (
+            <Pressable
+              hitSlop={10}
+              onPress={() => {
+                glassHaptic.selection();
+                setPanel('filter');
+              }}
+              accessibilityLabel="Filtrar conversas"
+              style={{ marginRight: item.toggle ? 14 : 0 }}
+            >
+              <NativeIcon sf="line.3.horizontal.decrease" fallback="filter-outline" size={17} color={filterTag ? t.text : t.muted} />
+            </Pressable>
+          ) : null}
+          {item.toggle ? (
+            <NativeIcon sf={item.collapsed ? 'chevron.down' : 'chevron.up'} fallback={item.collapsed ? 'chevron-down' : 'chevron-up'} size={13} color={t.muted} weight="semibold" />
+          ) : null}
+        </Pressable>
+      );
+    }
+    const c = item.chat;
     const active = c.id === current;
+    const live = isLiveSession(c);
+    const dot = c.pendingPrompt ? t.danger : c.running ? '#ff9f0a' : live ? '#30d158' : c.unread && !active ? t.warn : null;
     return (
       <Pressable
         onPress={() => {
@@ -225,228 +278,221 @@ export function ChatListSheet({
         delayLongPress={320}
         accessibilityHint="Segure para renomear, fixar, mover, arquivar ou apagar"
         style={({ pressed }) => [
-          s.row,
-          { backgroundColor: active ? t.accent + '1f' : pressed ? t.sunken : 'transparent' },
+          s.dRow,
+          { backgroundColor: active ? activeBg : pressed ? (t.isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.04)') : 'transparent' },
         ]}
       >
-        <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
-          <View style={s.inline}>
-            {c.running ? (
-              <ActivityIndicator size="small" color={t.accent} style={{ transform: [{ scale: 0.7 }], width: 16, height: 16 }} />
-            ) : c.pinned ? (
-              <NativeIcon sf="pin.fill" fallback="pin" size={12} color={t.accent} />
-            ) : ch === 'whatsapp' ? (
-              <NativeIcon sf="message.fill" fallback="logo-whatsapp" size={12} color="#25d366" />
-            ) : ch === 'telegram' ? (
-              <NativeIcon sf="paperplane.fill" fallback="paper-plane" size={12} color="#2aabee" />
-            ) : null}
-            <Text
-              style={[s.title, { color: t.text }, (active || (c.unread && !active)) && { fontWeight: '700' }]}
-              numberOfLines={1}
-            >
-              {c.title}
-            </Text>
-            {isLiveSession(c) ? <View style={[s.dot, { backgroundColor: t.ok }]} accessibilityLabel="ao vivo" /> : null}
-            {c.pendingPrompt ? (
-              <View style={[s.dot, { backgroundColor: t.danger }]} />
-            ) : c.unread && !active ? (
-              <View style={[s.dot, { backgroundColor: t.warn }]} />
-            ) : null}
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <ProvIcon id={c.provider} size={11} />
-            <Text style={[s.sub, { color: t.muted, flex: 1 }]} numberOfLines={1}>
-              {p ? p.name + ' · ' : ''}
-              {b ? b.name + ' · ' : ''}
-              {provName(c.provider)} · {c.totals?.runs ?? 0} msgs · {ago(chatActivity(c))}
-            </Text>
-          </View>
+        {item.pinned ? (
+          <NativeIcon sf="bubble.left" fallback="chatbubble-outline" size={20} color={t.muted} />
+        ) : null}
+        <Text style={[s.dTitle, { color: t.text }]} numberOfLines={1}>
+          {c.title || 'Nova conversa'}
+        </Text>
+        {dot ? <View style={[s.dot, { backgroundColor: dot }]} accessibilityLabel={c.running ? 'rodando' : live ? 'ao vivo' : 'novo'} /> : null}
+        <View style={{ opacity: 0.55 }}>
+          <ProvIcon id={c.provider} size={14} />
         </View>
       </Pressable>
     );
   };
 
-  return (
-    <SideDrawer
-      visible={visible}
-      title="Conversas"
-      onClose={onClose}
-      right={
-        <IconBtn
-          icon="create-outline"
-          size={18}
-          label="Nova conversa"
-          color={t.accent}
-          onPress={() => {
-            glassHaptic.light();
-            onNew(proj);
-          }}
-        />
-      }
+  const filterRows: { key: string; label: string; on: boolean; onPress: () => void; icon: string }[] = [
+    { key: 'all', label: 'Todas', on: chan === 'all' && !proj, icon: 'albums-outline', onPress: () => { setChan('all'); setProj(''); } },
+    ...(channels.length
+      ? (['web', ...channels] as string[]).map((c) => ({
+          key: 'c-' + c,
+          label: c === 'web' ? 'Web' : channelLabel(c),
+          on: chan === c,
+          icon: c === 'web' ? 'globe-outline' : 'chatbubbles-outline',
+          onPress: () => setChan(chan === c ? 'all' : c),
+        }))
+      : []),
+    ...projList.map((p) => ({
+      key: 'p-' + p.id,
+      label: p.name as string,
+      on: proj === p.id,
+      icon: 'folder-outline',
+      onPress: () => setProj(proj === p.id ? '' : p.id),
+    })),
+  ];
+
+  const popRow = (label: string, icon: string, onPress: () => void, on = false, danger = false) => (
+    <Pressable
+      key={label}
+      onPress={() => {
+        glassHaptic.selection();
+        onPress();
+      }}
+      style={({ pressed }) => [s.popRow, pressed && { backgroundColor: activeBg }]}
     >
-      <View style={{ paddingTop: 4, gap: 8 }}>
-        <View style={[s.search, { backgroundColor: t.sunken, marginHorizontal: 14 }]}>
-          <NativeIcon sf="magnifyingglass" fallback="search" size={15} color={t.muted} />
-          <TextInput
-            value={q}
-            onChangeText={setQ}
-            placeholder="Buscar conversas"
-            placeholderTextColor={t.muted}
-            selectionColor={t.accent}
-            style={{ flex: 1, color: t.text, fontSize: 14.5, paddingVertical: 7 }}
-            clearButtonMode="while-editing"
-          />
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingLeft: 14, paddingRight: 24 }}>
-          {channels.length
-            ? ['all', 'web', ...channels].map((c) => (
-                <Chip
-                  key={c}
-                  label={c === 'all' ? 'Todas' : channelLabel(c)}
-                  on={chan === c}
-                  onPress={() => setChan(c)}
-                />
-              ))
-            : null}
-          {projList.length ? (
-            <Chip
-              label="Todos os projetos"
-              on={!proj}
-              onPress={() => setProj('')}
-              icon="folder-open-outline"
-            />
-          ) : null}
-          {projList.map((p) => (
-            <Chip
-              key={p.id}
-              label={p.name}
-              icon="folder-outline"
-              on={proj === p.id}
-              onPress={() => setProj(proj === p.id ? '' : p.id)}
-            />
-          ))}
-        </ScrollView>
-      </View>
+      <Ionicons name={icon as any} size={18} color={danger ? t.danger : t.text} />
+      <Text style={{ flex: 1, fontSize: 16, color: danger ? t.danger : t.text }} numberOfLines={1}>
+        {label}
+      </Text>
+      {on ? <Ionicons name="checkmark" size={18} color={t.accent} /> : null}
+    </Pressable>
+  );
 
-      <FlatList
-        data={list}
-        keyExtractor={(c) => c.id}
-        renderItem={renderRow}
-        style={{ flex: 1 }}
-        contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 8, paddingBottom: Math.max(insets.bottom, 16) + 24 }}
-        ItemSeparatorComponent={() => <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.border, marginLeft: 12, marginRight: 4, opacity: 0.7 }} />}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={onRefresh} tintColor={t.accent} />}
-        ListEmptyComponent={
-          <Text style={[s.sub, { color: t.muted, textAlign: 'center', marginTop: 30 }]}>
-            {q ? 'Nenhuma conversa encontrada.' : archived ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa ainda.'}
-          </Text>
-        }
-        ListFooterComponent={
-          archivedCount > 0 || archived || chats.length ? (
-            <View style={{ paddingTop: 12, paddingBottom: 8 }}>
-              <MenuGroup>
-                {archivedCount > 0 || archived ? (
-                  <MenuRow
-                    grouped
-                    icon="archive-outline"
-                    label={archived ? 'Voltar às conversas' : `Arquivadas (${archivedCount})`}
-                    onPress={() => setArchived((a) => !a)}
-                  />
-                ) : null}
-                {chats.length ? (
-                  <MenuRow
-                    grouped
-                    icon="trash-outline"
-                    danger
-                    label="Apagar todas as conversas"
-                    onPress={onClearAll}
-                  />
-                ) : null}
-              </MenuGroup>
-            </View>
-          ) : undefined
-        }
-      />
-
-      {menuFor ? (
-        <View style={s.inlineOverlay}>
-          <Pressable style={s.inlineScrim} onPress={() => setMenuFor(null)} accessibilityLabel="Fechar ações" />
-          <View
-            style={[
-              s.inlineCard,
-              {
-                backgroundColor: t.bg,
-                borderColor: t.border,
-                paddingBottom: Math.max(insets.bottom, 16) + 8,
-              },
-            ]}
-          >
-            <View style={s.inlineHead}>
-              <Text style={[s.title, { color: t.text, flex: 1 }]} numberOfLines={1}>
-                {menuFor.title || 'Ações'}
-              </Text>
-              <IconBtn icon="close" size={16} color={t.muted} label="Fechar" onPress={() => setMenuFor(null)} />
-            </View>
-            <MenuGroup>
-              <MenuRow
-                grouped
-                icon="pin-outline"
-                label={menuFor.pinned ? 'Desafixar' : 'Fixar'}
-                onPress={() => {
-                  const target = menuFor;
-                  setMenuFor(null);
-                  onTogglePin(target);
-                }}
-              />
-              <MenuRow
-                grouped
-                icon="folder-outline"
-                label="Mover para projeto"
-                onPress={() => {
-                  const target = menuFor;
-                  setMenuFor(null);
-                  onMove(target);
-                }}
-              />
-              <MenuRow
-                grouped
-                icon="pencil-outline"
-                label="Renomear"
-                onPress={() => {
-                  const target = menuFor;
-                  setMenuFor(null);
-                  onRename(target);
-                }}
-              />
-              <MenuRow
-                grouped
-                icon="archive-outline"
-                label={menuFor.archived ? 'Desarquivar' : 'Arquivar'}
-                onPress={() => {
-                  const target = menuFor;
-                  setMenuFor(null);
-                  onToggleArchive(target);
-                }}
-              />
-            </MenuGroup>
-            <MenuGroup>
-              <MenuRow
-                grouped
-                icon="trash-outline"
-                label="Apagar"
-                danger
-                onPress={() => {
-                  const target = menuFor;
-                  setMenuFor(null);
-                  onDelete(target);
-                }}
-              />
-            </MenuGroup>
+  return (
+    <Animated.View
+      style={[StyleSheet.absoluteFill, { backgroundColor: t.isDark ? '#1a1a1c' : '#f2f2f5' }, drawerStyle]}
+      pointerEvents={visible ? 'auto' : 'none'}
+    >
+      <GestureDetector gesture={Gesture.Simultaneous(closePan, Gesture.Native())}>
+        <View style={{ flex: 1, width: contentW, paddingTop: insets.top + 8 }}>
+          <View style={s.dTop}>
+            <Text style={[s.dBig, { color: t.text, fontFamily: SERIF }]} numberOfLines={1} adjustsFontSizeToFit>
+              Conversas
+            </Text>
+            <Pressable
+              onPress={() => {
+                glassHaptic.light();
+                setPanel('more');
+              }}
+              accessibilityLabel="Mais opções"
+            >
+              <GlassSurface isInteractive style={s.circle}>
+                <NativeIcon sf="ellipsis" fallback="ellipsis-horizontal" size={18} color={t.text} />
+              </GlassSurface>
+            </Pressable>
           </View>
+
+          <View style={{ paddingHorizontal: 10, paddingTop: 6 }}>
+            <Pressable
+              onPress={() => {
+                glassHaptic.light();
+                onNew(proj);
+              }}
+              style={({ pressed }) => [s.dRow, { gap: 14 }, pressed && { backgroundColor: activeBg }]}
+            >
+              <NativeIcon sf="square.and.pencil" fallback="create-outline" size={20} color={t.text} />
+              <Text style={[s.dTitle, { color: t.text }]}>Nova conversa</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                glassHaptic.light();
+                onProjects();
+              }}
+              style={({ pressed }) => [s.dRow, { gap: 14 }, pressed && { backgroundColor: activeBg }]}
+            >
+              <NativeIcon sf="folder" fallback="folder-outline" size={20} color={t.text} />
+              <Text style={[s.dTitle, { color: t.text }]}>Projetos</Text>
+            </Pressable>
+          </View>
+
+          <FlatList
+            data={items}
+            keyExtractor={(it) => it.key}
+            renderItem={renderItem}
+            style={{ flex: 1 }}
+            contentContainerStyle={{ paddingHorizontal: 10, paddingTop: 10, paddingBottom: footerBottom + 76 }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
+            refreshControl={<RefreshControl refreshing={loading} onRefresh={onRefresh} tintColor={t.accent} />}
+            ListEmptyComponent={
+              <Text style={[s.sub, { color: t.muted, textAlign: 'center', marginTop: 30 }]}>
+                {q ? 'Nenhuma conversa encontrada.' : archived ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa ainda.'}
+              </Text>
+            }
+          />
+
+          {/* rodapé flutuante de vidro */}
+          <View style={[s.dFooter, { bottom: footerBottom }]} pointerEvents="box-none">
+            <Pressable
+              onPress={() => {
+                glassHaptic.light();
+                onSettings();
+              }}
+              accessibilityLabel="Configurações"
+            >
+              <GlassSurface isInteractive style={s.circle46}>
+                <NativeIcon sf="gearshape" fallback="settings-outline" size={21} color={t.text} />
+              </GlassSurface>
+            </Pressable>
+            <GlassSurface style={s.pill}>
+              <TextInput
+                value={q}
+                onChangeText={setQ}
+                placeholder="Pesquisar"
+                placeholderTextColor={t.muted}
+                selectionColor={t.accent}
+                style={{ flex: 1, color: t.text, fontSize: 17, paddingVertical: 0, height: 46 }}
+                clearButtonMode="while-editing"
+                returnKeyType="search"
+                autoCorrect={false}
+              />
+            </GlassSurface>
+            <Pressable
+              onPress={() => {
+                glassHaptic.light();
+                onNew(proj);
+              }}
+              accessibilityLabel="Nova conversa"
+              style={[s.circle46, { backgroundColor: t.isDark ? '#f2f2f4' : '#1a1a1c', alignItems: 'center', justifyContent: 'center' }]}
+            >
+              <NativeIcon sf="square.and.pencil" fallback="create-outline" size={21} color={t.isDark ? '#1a1a1c' : '#ffffff'} />
+            </Pressable>
+          </View>
+
+          {panel ? (
+            <View style={[StyleSheet.absoluteFill, { zIndex: 30 }]}>
+              <Pressable style={StyleSheet.absoluteFill} onPress={() => setPanel(null)} accessibilityLabel="Fechar" />
+              <View
+                style={[
+                  s.pop,
+                  panel === 'filter' ? { top: insets.top + 190 } : { top: insets.top + 56 },
+                  { backgroundColor: panelBg, borderColor: hairline },
+                ]}
+              >
+                <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={false}>
+                  {panel === 'filter'
+                    ? filterRows.map((r) => popRow(r.label, r.icon, () => { r.onPress(); setPanel(null); }, r.on))
+                    : [
+                        popRow(
+                          archived ? 'Voltar às conversas' : `Arquivadas (${archivedCount})`,
+                          'archive-outline',
+                          () => { setArchived((a) => !a); setPanel(null); },
+                        ),
+                        chats.length
+                          ? popRow('Apagar todas', 'trash-outline', () => { setPanel(null); onClearAll(); }, false, true)
+                          : null,
+                      ]}
+                </ScrollView>
+              </View>
+            </View>
+          ) : null}
+
+          {menuFor ? (
+            <View style={s.inlineOverlay}>
+              <Pressable style={s.inlineScrim} onPress={() => setMenuFor(null)} accessibilityLabel="Fechar ações" />
+              <View
+                style={[
+                  s.inlineCard,
+                  { backgroundColor: t.bg, borderColor: t.border, paddingBottom: Math.max(insets.bottom, 16) + 8 },
+                ]}
+              >
+                <View style={s.inlineHead}>
+                  <Text style={[s.title, { color: t.text, flex: 1 }]} numberOfLines={1}>
+                    {menuFor.title || 'Ações'}
+                  </Text>
+                  <IconBtn icon="close" size={16} color={t.muted} label="Fechar" onPress={() => setMenuFor(null)} />
+                </View>
+                <MenuGroup>
+                  <MenuRow grouped icon="pin-outline" label={menuFor.pinned ? 'Desafixar' : 'Fixar'} onPress={() => { const c = menuFor; setMenuFor(null); onTogglePin(c); }} />
+                  <MenuRow grouped icon="folder-outline" label="Mover para projeto" onPress={() => { const c = menuFor; setMenuFor(null); onMove(c); }} />
+                  <MenuRow grouped icon="pencil-outline" label="Renomear" onPress={() => { const c = menuFor; setMenuFor(null); onRename(c); }} />
+                  <MenuRow grouped icon="archive-outline" label={menuFor.archived ? 'Desarquivar' : 'Arquivar'} onPress={() => { const c = menuFor; setMenuFor(null); onToggleArchive(c); }} />
+                </MenuGroup>
+                <MenuGroup>
+                  <MenuRow grouped icon="trash-outline" label="Apagar" danger onPress={() => { const c = menuFor; setMenuFor(null); onDelete(c); }} />
+                </MenuGroup>
+              </View>
+            </View>
+          ) : null}
         </View>
-      ) : null}
-    </SideDrawer>
+      </GestureDetector>
+    </Animated.View>
   );
 }
 
@@ -1388,6 +1434,19 @@ const s = StyleSheet.create({
   title: { fontSize: 15, fontWeight: '500', flexShrink: 1 },
   sub: { fontSize: 12, lineHeight: 16 },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  dTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 22, paddingRight: 12, paddingBottom: 8 },
+  dBig: { fontSize: 34, fontWeight: '400', letterSpacing: -0.4, flex: 1, marginRight: 12 },
+  circle: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  circle46: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  pill: { flex: 1, height: 46, borderRadius: 23, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
+  dFooter: { position: 'absolute', left: 14, right: 6, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  dRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 12, borderRadius: 16 },
+  dTitle: { flex: 1, fontSize: 17, fontWeight: '400', letterSpacing: -0.2 },
+  dHead: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40, paddingHorizontal: 12, paddingTop: 18 },
+  dHeadTxt: { fontSize: 14.5, fontWeight: '500' },
+  tag: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, maxWidth: 150 },
+  pop: { position: 'absolute', right: 14, width: 250, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, paddingVertical: 6, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 8 } },
+  popRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, paddingHorizontal: 10 },
   botChip: {
     flexDirection: 'row',
