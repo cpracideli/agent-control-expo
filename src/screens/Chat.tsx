@@ -180,7 +180,9 @@ function ChatInner() {
     ? 8
     : Platform.OS === 'web'
       ? Math.max(insets.bottom, 8)
-      : insets.bottom + (Platform.OS === 'ios' ? 76 : 64);
+      : Platform.OS === 'ios'
+        ? Math.max(insets.bottom, 84) + 8
+        : Math.max(insets.bottom, 64) + 8;
 
   // UI
   const [showList, setShowList] = useState(false);
