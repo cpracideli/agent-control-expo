@@ -1,6 +1,7 @@
 // Partes de mensagem: avatar do bot, anexos (imagem/áudio/vídeo/arquivo), ferramentas, delegações e resumo de ligação.
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SwipeDownDismiss } from '@/components/SwipeDownDismiss';
 import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
@@ -79,12 +80,11 @@ export async function openRemoteFile(url: string, name: string) {
 function ImageViewer({ uri, onClose }: { uri: string; onClose: () => void }) {
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable
-        style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.94)', justifyContent: 'center' }}
-        onPress={onClose}
-      >
-        <Image source={mediaSource(uri)} style={{ width: '100%', height: '80%' }} contentFit="contain" />
-      </Pressable>
+      <SwipeDownDismiss onClose={onClose} style={{ backgroundColor: 'rgba(0,0,0,0.94)' }}>
+        <Pressable style={{ flex: 1, justifyContent: 'center' }} onPress={onClose}>
+          <Image source={mediaSource(uri)} style={{ width: '100%', height: '80%' }} contentFit="contain" />
+        </Pressable>
+      </SwipeDownDismiss>
     </Modal>
   );
 }

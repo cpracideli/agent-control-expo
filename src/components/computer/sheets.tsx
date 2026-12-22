@@ -9,6 +9,9 @@ import { useRouter } from 'expo-router';
 import { WebView } from 'react-native-webview';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme, type ThemeColors } from '@/constants/theme';
+import { SwipeDownDismiss, useSwipeDown } from '@/components/SwipeDownDismiss';
+import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated from 'react-native-reanimated';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
 import { Card } from '@/components/ui';
 import { authHeaders } from '@/lib/api';
@@ -43,7 +46,7 @@ export function ImageViewer({ uri, title, onClose }: { uri: string; title: strin
   };
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent supportedOrientations={['portrait', 'landscape']}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.95)' }}>
+      <SwipeDownDismiss onClose={onClose} style={{ backgroundColor: 'rgba(0,0,0,0.95)' }}>
         <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 12 }}>
           <GlassSurface style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 999, paddingLeft: 16, paddingRight: 6, paddingVertical: 6 }}>
             <Text style={{ color: '#ffffff', flex: 1, fontWeight: '600', fontSize: 15 }} numberOfLines={1}>{title}</Text>
@@ -56,7 +59,7 @@ export function ImageViewer({ uri, title, onClose }: { uri: string; title: strin
           <Image source={{ uri, headers: authHeaders() }} style={{ width: '100%', height: '85%' }} contentFit="contain" onLoadEnd={() => setLoading(false)} cachePolicy="none" />
           {loading ? <ActivityIndicator style={StyleSheet.absoluteFill} color="#ffffff" /> : null}
         </Pressable>
-      </View>
+      </SwipeDownDismiss>
     </Modal>
   );
 }
@@ -150,15 +153,20 @@ export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; on
     }
   };
 
+  const swipe = useSwipeDown(onClose);
   const imgW = width - 28;
   const imgH = Math.min(imgW * ratio, height * 0.42);
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
+     <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.bg }}>
+      <Animated.View style={[{ flex: 1 }, swipe.anim]}>
       <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={[s.mHead, { paddingTop: insets.top + 8 }]}>
-          <Text style={s.mTitle} numberOfLines={1}>Anotar tela e enviar ao chat</Text>
-          <IconBtn icon="close" sf="xmark" label="Fechar" onPress={onClose} />
-        </View>
+        <GestureDetector gesture={swipe.pan}>
+          <View collapsable={false} style={[s.mHead, { paddingTop: insets.top + 8 }]}>
+            <Text style={s.mTitle} numberOfLines={1}>Anotar tela e enviar ao chat</Text>
+            <IconBtn icon="close" sf="xmark" label="Fechar" onPress={onClose} />
+          </View>
+        </GestureDetector>
         {/* Canvas de desenho fixo acima do ScrollView para o arrasto do retângulo nunca ser roubado pela rolagem */}
         <View style={{ paddingHorizontal: 14, paddingTop: 10, gap: 8 }}>
           <Text style={ops.muted}>Arraste sobre a captura para destacar a área desejada, adicione seu comentário e envie direto para o bot.</Text>
@@ -186,6 +194,8 @@ export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; on
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      </Animated.View>
+     </GestureHandlerRootView>
     </Modal>
   );
 }

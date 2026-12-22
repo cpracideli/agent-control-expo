@@ -959,6 +959,7 @@ function ChatInner() {
     },
     { icon: 'arrow-undo-outline', label: 'Checkpoints e desfazer', onPress: () => setUndoOpen(true) },
     { icon: 'desktop-outline', label: 'Abrir Computador ao Vivo', onPress: () => navigateScreen('computer') },
+    { icon: 'call-outline', label: 'Ligações (ligar com IA)', onPress: () => navigateScreen('calls') },
     info && { icon: 'trash-outline', label: 'Apagar conversa', danger: true, onPress: () => remove(info) },
   ];
 
