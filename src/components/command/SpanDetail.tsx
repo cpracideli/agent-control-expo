@@ -2,10 +2,10 @@
 // ToolGroupDetailContent e PayloadSection de pages/TraceFlow.jsx.
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { theme } from '@/constants/theme';
-import { Badge, IconBtn, SmallBtn, haptic, kitStyles, mono, useToast } from '@/components/ops/kit';
+import { useTheme } from '@/constants/theme';
+import { NativeIcon, haptic } from '@/components/glass';
+import { Badge, IconBtn, SmallBtn, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import BotAvatar from '@/components/ops/BotAvatar';
 import { provName } from '@/lib/chat/prov';
 import {
@@ -14,6 +14,8 @@ import {
 import { BotMap, StatusDot, spanDisplayName, statusBadgeKind } from './common';
 
 function PayloadSection({ title, text, defaultOpen = true }: { title: string; text: any; defaultOpen?: boolean }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const [open, setOpen] = useState(defaultOpen);
   const [expanded, setExpanded] = useState(false);
@@ -22,45 +24,64 @@ function PayloadSection({ title, text, defaultOpen = true }: { title: string; te
   if (!str) return null;
   const isLong = str.length > 280 || str.split('\n').length > 8;
   const copy = async () => {
-    try { await Clipboard.setStringAsync(str); haptic('select'); setCopied(true); toast(`${title} copiado`); setTimeout(() => setCopied(false), 1600); }
+    try { await Clipboard.setStringAsync(str); haptic.selection(); setCopied(true); toast(`${title} copiado`); setTimeout(() => setCopied(false), 1600); }
     catch { toast('Não foi possível copiar', 'err'); }
   };
   return (
     <View style={s.sec}>
       <View style={s.secHead}>
-        <Pressable onPress={() => setOpen((v) => !v)} style={[s.row, { flex: 1 }]} accessibilityState={{ expanded: open }}>
-          <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={14} color={theme.muted} />
-          <Text style={s.secTitle}>{title}</Text>
+        <Pressable
+          onPress={() => {
+            haptic.selection();
+            setOpen((v) => !v);
+          }}
+          style={[s.row, { flex: 1 }]}
+          accessibilityState={{ expanded: open }}
+        >
+          <NativeIcon sf={open ? 'chevron.down' : 'chevron.right'} fallback={open ? 'chevron-down' : 'chevron-forward'} size={14} color={t.muted} />
+          <Text style={[s.secTitle, { color: t.text }]}>{title}</Text>
         </Pressable>
-        {open && isLong ? <Pressable hitSlop={6} onPress={() => setExpanded((v) => !v)}><Text style={s.mini}>{expanded ? 'Recolher' : 'Expandir tudo'}</Text></Pressable> : null}
+        {open && isLong ? (
+          <Pressable hitSlop={6} onPress={() => setExpanded((v) => !v)}>
+            <Text style={[s.mini, { color: t.accent }]}>{expanded ? 'Recolher' : 'Expandir tudo'}</Text>
+          </Pressable>
+        ) : null}
         <Pressable hitSlop={6} onPress={copy} accessibilityLabel={`Copiar ${title}`} style={s.row}>
-          <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={13} color={theme.accent} />
-          <Text style={s.mini}>Copiar</Text>
+          <NativeIcon sf={copied ? 'checkmark' : 'doc.on.doc'} fallback={copied ? 'checkmark' : 'copy-outline'} size={13} color={t.accent} />
+          <Text style={[s.mini, { color: t.accent }]}>Copiar</Text>
         </Pressable>
       </View>
-      {open ? <Text selectable style={kitStyles.pre} numberOfLines={expanded || !isLong ? undefined : 10}>{str}</Text> : null}
+      {open ? <Text selectable style={ops.pre} numberOfLines={expanded || !isLong ? undefined : 10}>{str}</Text> : null}
     </View>
   );
 }
 
 function Cell({ label, children }: { label: string; children: React.ReactNode }) {
+  const t = useTheme();
   return (
-    <View style={s.cell}>
-      <Text style={s.cellLabel}>{label}</Text>
+    <View style={[s.cell, { backgroundColor: t.card, borderColor: t.border }]}>
+      <Text style={[s.cellLabel, { color: t.muted }]}>{label}</Text>
       {children}
     </View>
   );
 }
 
 function FileChip({ path, extra, onPress }: { path: string; extra?: string; onPress: () => void }) {
+  const t = useTheme();
   const { base, dir } = splitFilePath(path);
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [s.fileChip, { opacity: pressed ? 0.6 : 1 }]}>
+    <Pressable
+      onPress={() => {
+        haptic.selection();
+        onPress();
+      }}
+      style={({ pressed }) => [s.fileChip, { backgroundColor: t.sunken, opacity: pressed ? 0.6 : 1 }]}
+    >
       <View style={s.row}>
-        <Text style={s.fileBase} numberOfLines={1}>{base}</Text>
-        {extra ? <Text style={[s.fileDir, { color: theme.warn }]}>{extra}</Text> : null}
+        <Text style={[s.fileBase, { color: t.text }]} numberOfLines={1}>{base}</Text>
+        {extra ? <Text style={[s.fileDir, { color: t.warn }]}>{extra}</Text> : null}
       </View>
-      {dir ? <Text style={s.fileDir} numberOfLines={1}>{dir}</Text> : null}
+      {dir ? <Text style={[s.fileDir, { color: t.muted }]} numberOfLines={1}>{dir}</Text> : null}
     </Pressable>
   );
 }
@@ -68,6 +89,7 @@ function FileChip({ path, extra, onPress }: { path: string; extra?: string; onPr
 export function SpanDetailContent({ span, detail, temporalSpans, botMap, onSelectSpan, onFocusRun, now }: {
   span: any; detail: any; temporalSpans: any[]; botMap: BotMap; onSelectSpan: (id: string) => void; onFocusRun?: () => void; now: number;
 }) {
+  const t = useTheme();
   const toast = useToast();
   const idx = temporalSpans.findIndex((x) => x.id === span.id);
   const prev = idx > 0 ? temporalSpans[idx - 1] : null;
@@ -94,45 +116,51 @@ export function SpanDetailContent({ span, detail, temporalSpans, botMap, onSelec
             <Badge kind={statusBadgeKind(span.status)}>{STATUS_LABEL[span.status] || span.status}</Badge>
             {bottleneck ? <Badge kind="warn">Gargalo</Badge> : null}
           </View>
-          <Text style={[s.h4, span.kind === 'tool' && { fontFamily: mono }]} selectable>{title}</Text>
+          <Text style={[s.h4, { color: t.text }, span.kind === 'tool' && { fontFamily: mono }]} selectable>{title}</Text>
         </View>
-        <IconBtn icon="chevron-back" label="Span anterior" disabled={!prev} onPress={() => prev && onSelectSpan(prev.id)} />
-        <IconBtn icon="chevron-forward" label="Próximo span" disabled={!next} onPress={() => next && onSelectSpan(next.id)} />
+        <IconBtn icon="chevron-back" sf="chevron.left" label="Span anterior" disabled={!prev} onPress={() => prev && onSelectSpan(prev.id)} />
+        <IconBtn icon="chevron-forward" sf="chevron.right" label="Próximo span" disabled={!next} onPress={() => next && onSelectSpan(next.id)} />
       </View>
 
-      {onFocusRun ? <SmallBtn icon="open-outline" label="Abrir só este processamento" onPress={onFocusRun} /> : null}
+      {onFocusRun ? <SmallBtn icon="open-outline" sf="arrow.up.right.square" label="Abrir só este processamento" onPress={onFocusRun} /> : null}
 
       {span.error || span.status === 'error' ? (
-        <View style={s.errBox}>
-          <View style={s.row}><Ionicons name="warning-outline" size={15} color={theme.danger} /><Text style={{ color: theme.danger, fontWeight: '700' }}>Erro no span</Text></View>
-          <Text selectable style={{ color: theme.danger, fontFamily: mono, fontSize: 12 }}>{span.error || 'Execução terminou com erro.'}</Text>
+        <View style={[s.errBox, { backgroundColor: t.danger + '18', borderColor: t.danger + '55' }]}>
+          <View style={s.row}>
+            <NativeIcon sf="exclamationmark.triangle.fill" fallback="warning-outline" size={15} color={t.danger} />
+            <Text style={{ color: t.danger, fontWeight: '700' }}>Erro no span</Text>
+          </View>
+          <Text selectable style={{ color: t.danger, fontFamily: mono, fontSize: 12 }}>{span.error || 'Execução terminou com erro.'}</Text>
         </View>
       ) : null}
 
       <View style={s.grid}>
         <Cell label="Bot">
-          <View style={s.row}><BotAvatar bot={botObj} size={20} /><Text style={s.val} numberOfLines={1}>{span.botName || botObj.name || '—'}</Text></View>
+          <View style={s.row}>
+            <BotAvatar bot={botObj} size={20} />
+            <Text style={[s.val, { color: t.text }]} numberOfLines={1}>{span.botName || botObj.name || '—'}</Text>
+          </View>
         </Cell>
         <Cell label="Provedor / Modelo">
-          <Text style={[s.val, { fontFamily: mono, fontSize: 12 }]} numberOfLines={2}>
+          <Text style={[s.val, { color: t.text, fontFamily: mono, fontSize: 12 }]} numberOfLines={2}>
             {span.model || (span.provider ? provName(span.provider) : '—')}{span.model && span.provider ? `\n${provName(span.provider)}` : ''}
           </Text>
         </Cell>
         <Cell label="Tempo & Duração">
-          <Text style={[s.val, { fontWeight: '700' }]}>{formatDur(durMs)}</Text>
-          <Text style={s.small}>{formatClockTime(span.startedAt)} → {span.endedAt ? formatClockTime(span.endedAt) : 'agora'}</Text>
+          <Text style={[s.val, { color: t.text, fontWeight: '700' }]}>{formatDur(durMs)}</Text>
+          <Text style={[s.small, { color: t.muted }]}>{formatClockTime(span.startedAt)} → {span.endedAt ? formatClockTime(span.endedAt) : 'agora'}</Text>
         </Cell>
         <Cell label="Custo & Tokens">
-          <Text style={[s.val, { fontWeight: '700' }]}>{costStr || '—'}</Text>
-          {tokStr ? <Text style={s.small}>{tokStr}</Text> : null}
+          <Text style={[s.val, { color: t.text, fontWeight: '700' }]}>{costStr || '—'}</Text>
+          {tokStr ? <Text style={[s.small, { color: t.muted }]}>{tokStr}</Text> : null}
         </Cell>
       </View>
 
       {spanFiles.length ? (
         <View style={s.sec}>
           <View style={s.secHead}>
-            <Ionicons name="document-text-outline" size={13} color={theme.muted} />
-            <Text style={[s.secTitle, { flex: 1 }]}>Arquivos deste span ({spanFiles.length})</Text>
+            <NativeIcon sf="doc.text" fallback="document-text-outline" size={13} color={t.muted} />
+            <Text style={[s.secTitle, { color: t.text, flex: 1 }]}>Arquivos deste span ({spanFiles.length})</Text>
             {span.meta?.fileOp ? <Badge kind={span.meta.fileOp === 'write' ? 'warn' : 'muted'}>{span.meta.fileOp}</Badge> : null}
           </View>
           <View style={s.chips}>{spanFiles.map((p) => <FileChip key={p} path={p} onPress={() => copyPath(p)} />)}</View>
@@ -145,8 +173,8 @@ export function SpanDetailContent({ span, detail, temporalSpans, botMap, onSelec
       {fileStats.length ? (
         <View style={s.sec}>
           <View style={s.secHead}>
-            <Ionicons name="document-text-outline" size={13} color={theme.muted} />
-            <Text style={s.secTitle}>Arquivos tocados no trace ({fileStats.length})</Text>
+            <NativeIcon sf="doc.text" fallback="document-text-outline" size={13} color={t.muted} />
+            <Text style={[s.secTitle, { color: t.text }]}>Arquivos tocados no trace ({fileStats.length})</Text>
           </View>
           <View style={s.chips}>
             {fileStats.slice(0, 16).map((st) => (
@@ -161,6 +189,7 @@ export function SpanDetailContent({ span, detail, temporalSpans, botMap, onSelec
 }
 
 export function ToolGroupDetailContent({ group, onExpandGroup, onSelectSpan, now }: { group: any; onExpandGroup: (id: string) => void; onSelectSpan: (id: string) => void; now: number }) {
+  const t = useTheme();
   const durMs = spanDuration(group, now);
   const tools: any[] = Array.isArray(group?.groupedSpans) ? group.groupedSpans : [];
   return (
@@ -171,29 +200,44 @@ export function ToolGroupDetailContent({ group, onExpandGroup, onSelectSpan, now
       </View>
       <View style={s.grid}>
         <Cell label="Duração total">
-          <Text style={[s.val, { fontWeight: '700' }]}>{formatDur(durMs)}</Text>
-          <Text style={s.small}>{formatClockTime(group.startedAt)} → {group.endedAt ? formatClockTime(group.endedAt) : 'agora'}</Text>
+          <Text style={[s.val, { color: t.text, fontWeight: '700' }]}>{formatDur(durMs)}</Text>
+          <Text style={[s.small, { color: t.muted }]}>{formatClockTime(group.startedAt)} → {group.endedAt ? formatClockTime(group.endedAt) : 'agora'}</Text>
         </Cell>
         <Cell label="Resumo">
-          <Text style={[s.val, { fontFamily: mono, fontSize: 12 }]}>{group.summary || `${group.toolCount} tools`}</Text>
+          <Text style={[s.val, { color: t.text, fontFamily: mono, fontSize: 12 }]}>{group.summary || `${group.toolCount} tools`}</Text>
         </Cell>
       </View>
-      <SmallBtn icon="expand-outline" label="Expandir no grafo" onPress={() => onExpandGroup(group.id)} />
+      <SmallBtn icon="expand-outline" sf="arrow.up.left.and.arrow.down.right" label="Expandir no grafo" onPress={() => onExpandGroup(group.id)} />
       <View style={s.sec}>
         <View style={s.secHead}>
-          <Ionicons name="build-outline" size={13} color={theme.muted} />
-          <Text style={s.secTitle}>Tools neste grupo ({tools.length})</Text>
+          <NativeIcon sf="wrench.and.screwdriver" fallback="build-outline" size={13} color={t.muted} />
+          <Text style={[s.secTitle, { color: t.text }]}>Tools neste grupo ({tools.length})</Text>
         </View>
         {tools.map((sp) => {
           const isErr = sp.status === 'error';
           const name = sp.name || sp.label || 'tool';
           return (
-            <Pressable key={sp.id} onPress={() => onSelectSpan(sp.id)} style={({ pressed }) => [s.groupItem, isErr && { backgroundColor: theme.danger + '14' }, { opacity: pressed ? 0.6 : 1 }]}>
+            <Pressable
+              key={sp.id}
+              onPress={() => {
+                haptic.selection();
+                onSelectSpan(sp.id);
+              }}
+              style={({ pressed }) => [
+                s.groupItem,
+                { backgroundColor: isErr ? t.danger + '16' : t.card, borderColor: t.border, opacity: pressed ? 0.65 : 1 },
+              ]}
+            >
               <StatusDot status={sp.status || 'done'} />
-              <Ionicons name={isErr ? 'warning-outline' : 'build-outline'} size={13} color={isErr ? theme.danger : theme.muted} />
-              <Text style={[s.val, { fontFamily: mono, fontSize: 12.5, flex: 1 }]} numberOfLines={1}>{name}</Text>
-              <Text style={[s.small, isErr && { color: theme.danger }]}>{formatDur(spanDuration(sp, now))}</Text>
-              <Ionicons name="chevron-forward" size={14} color={theme.muted} />
+              <NativeIcon
+                sf={isErr ? 'exclamationmark.triangle.fill' : 'wrench.and.screwdriver'}
+                fallback={isErr ? 'warning-outline' : 'build-outline'}
+                size={13}
+                color={isErr ? t.danger : t.muted}
+              />
+              <Text style={[s.val, { color: t.text, fontFamily: mono, fontSize: 12.5, flex: 1 }]} numberOfLines={1}>{name}</Text>
+              <Text style={[s.small, { color: isErr ? t.danger : t.muted }]}>{formatDur(spanDuration(sp, now))}</Text>
+              <NativeIcon sf="chevron.right" fallback="chevron-forward" size={13} color={t.muted} />
             </Pressable>
           );
         })}
@@ -204,20 +248,20 @@ export function ToolGroupDetailContent({ group, onExpandGroup, onSelectSpan, now
 
 const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  h4: { color: theme.text, fontSize: 17, fontWeight: '800' },
+  h4: { fontSize: 17, fontWeight: '800', letterSpacing: -0.2 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  cell: { flexBasis: '47%', flexGrow: 1, backgroundColor: theme.cardAlt, borderRadius: 12, padding: 10, gap: 4 },
-  cellLabel: { color: theme.muted, fontSize: 11.5 },
-  val: { color: theme.text, fontSize: 14, flexShrink: 1 },
-  small: { color: theme.muted, fontSize: 11.5, fontFamily: mono },
+  cell: { flexBasis: '47%', flexGrow: 1, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, padding: 11, gap: 4 },
+  cellLabel: { fontSize: 11.5, fontWeight: '500' },
+  val: { fontSize: 14, flexShrink: 1 },
+  small: { fontSize: 11.5, fontFamily: mono },
   sec: { gap: 6 },
   secHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  secTitle: { color: theme.text, fontWeight: '700', fontSize: 13.5 },
-  mini: { color: theme.accent, fontSize: 12, fontWeight: '700' },
-  errBox: { gap: 6, padding: 10, borderRadius: 12, backgroundColor: theme.danger + '1a', borderWidth: 1, borderColor: theme.danger + '55' },
+  secTitle: { fontWeight: '700', fontSize: 13.5 },
+  mini: { fontSize: 12, fontWeight: '700' },
+  errBox: { gap: 6, padding: 12, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  fileChip: { backgroundColor: theme.cardAlt, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 6, maxWidth: '100%' },
-  fileBase: { color: theme.text, fontFamily: mono, fontSize: 12, fontWeight: '700', flexShrink: 1 },
-  fileDir: { color: theme.muted, fontFamily: mono, fontSize: 10.5 },
-  groupItem: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 9, paddingHorizontal: 10, backgroundColor: theme.cardAlt, borderRadius: 10 },
+  fileChip: { borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6, maxWidth: '100%' },
+  fileBase: { fontFamily: mono, fontSize: 12, fontWeight: '700', flexShrink: 1 },
+  fileDir: { fontFamily: mono, fontSize: 10.5 },
+  groupItem: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth },
 });

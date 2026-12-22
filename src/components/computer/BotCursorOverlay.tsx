@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { useTheme } from '@/constants/theme';
 import { clipText, type Cursor, type Rect, type Ripple, type Viewport } from '@/lib/computer/api';
 
 type Props = {
@@ -16,6 +17,7 @@ type Props = {
 };
 
 export default function BotCursorOverlay({ visible, rect, fb, viewport, cursor, badge, ripples }: Props) {
+  const t = useTheme();
   if (!visible || !rect || rect.width <= 0 || rect.height <= 0) return null;
   if (!cursor && !ripples.length) return null;
   const refW = cursor?.w || fb?.w || 1280;
@@ -33,16 +35,26 @@ export default function BotCursorOverlay({ visible, rect, fb, viewport, cursor, 
 
   return (
     <View pointerEvents="none" style={[s.layer, { left: rect.left, top: rect.top, width: rect.width, height: rect.height }]}>
-      {ripples.map((r) => <RippleView key={r.id} x={mapX(r.xNorm * refW)} y={mapY(r.yNorm * refH)} dbl={r.dbl} right={r.right} />)}
+      {ripples.map((r) => (
+        <RippleView key={r.id} x={mapX(r.xNorm * refW)} y={mapY(r.yNorm * refH)} dbl={r.dbl} color={r.right ? t.warn : t.accent} />
+      ))}
       {cursor ? (
         <CursorNode x={tx} y={ty}>
           <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
-            <Path d="M2.2 1.8L20.4 10.2C21.2 10.6 21.1 11.7 20.2 11.9L12.7 13.7L9.3 20.8C8.9 21.6 7.7 21.4 7.5 20.5L2.2 1.8Z" fill="#0a84ff" stroke="#ffffff" strokeWidth={1.9} strokeLinejoin="round" />
+            <Path d="M2.2 1.8L20.4 10.2C21.2 10.6 21.1 11.7 20.2 11.9L12.7 13.7L9.3 20.8C8.9 21.6 7.7 21.4 7.5 20.5L2.2 1.8Z" fill={t.accent} stroke="#ffffff" strokeWidth={1.9} strokeLinejoin="round" />
           </Svg>
           {(cursor.botName || badge?.text) ? (
             <View style={[s.tags, flipX ? { right: 18, alignItems: 'flex-end' } : { left: 18 }, flipY ? { bottom: 18 } : { top: 16 }]}>
-              {cursor.botName ? <Text style={s.pill} numberOfLines={1}>{clipText(cursor.botName, 20)}</Text> : null}
-              {badge?.text ? <Text style={[s.badge, badge.sensitive && s.badgeSensitive]} numberOfLines={1}>{badge.text}</Text> : null}
+              {cursor.botName ? (
+                <Text style={[s.pill, { backgroundColor: t.accent, color: t.accentText }]} numberOfLines={1}>
+                  {clipText(cursor.botName, 20)}
+                </Text>
+              ) : null}
+              {badge?.text ? (
+                <Text style={[s.badge, badge.sensitive && s.badgeSensitive]} numberOfLines={1}>
+                  {badge.text}
+                </Text>
+              ) : null}
             </View>
           ) : null}
         </CursorNode>
@@ -60,12 +72,11 @@ function CursorNode({ x, y, children }: { x: number; y: number; children: React.
   return <Animated.View style={[s.node, { transform: pos.getTranslateTransform() }]}>{children}</Animated.View>;
 }
 
-function RippleView({ x, y, dbl, right }: { x: number; y: number; dbl: boolean; right: boolean }) {
+function RippleView({ x, y, dbl, color }: { x: number; y: number; dbl: boolean; color: string }) {
   const a = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.timing(a, { toValue: 1, duration: dbl ? 640 : 440, useNativeDriver: true }).start();
   }, [a, dbl]);
-  const color = right ? '#ff9f0a' : '#0a84ff';
   const ring = (delay: number) => {
     const t = delay ? [0, 0.35, 1] : [0, 0.001, 1];
     const opacity = a.interpolate({ inputRange: t, outputRange: [0.9, 0.9, 0] });
@@ -86,8 +97,8 @@ const s = StyleSheet.create({
   layer: { position: 'absolute', overflow: 'hidden' },
   node: { position: 'absolute', left: -2, top: -2 },
   tags: { position: 'absolute', gap: 3 },
-  pill: { backgroundColor: '#0a84ff', color: '#fff', fontSize: 11, fontWeight: '700', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, overflow: 'hidden', alignSelf: 'flex-start' },
-  badge: { backgroundColor: 'rgba(15,23,42,0.92)', color: '#f1f5f9', fontSize: 11, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 7, overflow: 'hidden', maxWidth: 200, alignSelf: 'flex-start' },
+  pill: { fontSize: 11, fontWeight: '700', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, overflow: 'hidden', alignSelf: 'flex-start' },
+  badge: { backgroundColor: 'rgba(28,28,30,0.9)', color: '#ffffff', fontSize: 11, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, overflow: 'hidden', maxWidth: 200, alignSelf: 'flex-start' },
   badgeSensitive: { backgroundColor: 'rgba(120,53,15,0.95)', color: '#fde68a' },
   ripple: { position: 'absolute', left: -18, top: -18, width: 36, height: 36 },
   ring: { position: 'absolute', left: 0, top: 0, width: 36, height: 36, borderRadius: 18, borderWidth: 3 },

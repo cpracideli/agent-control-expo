@@ -1,11 +1,13 @@
 // Editor visual de workflows: lista de blocos (reordenar, inserir, remover), inspetor e destaque da execução ao vivo.
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { theme } from '@/constants/theme';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from '@/constants/theme';
+import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
+import { Card, GlassPill, Input, SectionHeader } from '@/components/ui';
 import { botsApi, schedApi } from '@/lib/bots/api';
 import { useAction, useLoad } from '@/lib/ops/util';
-import { Badge, Chip, ErrorLine, IconBtn, Label, Sheet, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, useToast } from '@/components/ops/kit';
+import { Badge, Chip, ErrorLine, IconBtn, Sheet, SmallBtn, ToastHost, confirmAsk, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import { KINDS, StepFields, blankStep, nextStepNum } from '@/components/schedules/workflow';
 
 export default function WorkflowsScreen() {
@@ -15,6 +17,9 @@ export default function WorkflowsScreen() {
 type Draft = { id?: string; name: string; cron: string; steps: any[] };
 
 function Inner() {
+  const t = useTheme();
+  const ops = useOpsStyles();
+  const insets = useSafeAreaInsets();
   const toast = useToast();
   const wfs = useLoad(() => schedApi.workflows(), [], 30000);
   const bots = useLoad(() => botsApi.bots(), []);
@@ -42,15 +47,16 @@ function Inner() {
     return '';
   };
   const setSteps = (steps: any[]) => { setDraft((d) => (d ? { ...d, steps } : d)); setDirty(true); };
-  const patchStep = (i: number, p: any) => draft && setSteps(draft.steps.map((s, j) => (j === i ? { ...s, ...p } : s)));
+  const patchStep = (i: number, p: any) => draft && setSteps(draft.steps.map((st, j) => (j === i ? { ...st, ...p } : st)));
   const move = (a: number, b: number) => {
     if (!draft || b < 0 || b >= draft.steps.length || a === b) return;
-    haptic('select');
-    const s = [...draft.steps]; const [x] = s.splice(a, 1); s.splice(b, 0, x); setSteps(s); setCur(b);
+    haptic.selection();
+    const steps = [...draft.steps]; const [x] = steps.splice(a, 1); steps.splice(b, 0, x); setSteps(steps); setCur(b);
   };
   const add = (type: string, at?: number) => {
     if (!draft) return;
-    const s = [...draft.steps]; const n = blankStep(type, nextStepNum(s)); const idx = at ?? s.length; s.splice(idx, 0, n); setSteps(s); setCur(idx); setInspector(true);
+    haptic.light();
+    const steps = [...draft.steps]; const n = blankStep(type, nextStepNum(steps)); const idx = at ?? steps.length; steps.splice(idx, 0, n); setSteps(steps); setCur(idx); setInspector(true);
   };
   const choose = async (id: string) => {
     if (dirty && !(await confirmAsk('Descartar alterações?', 'Há alterações não salvas neste workflow.', 'Descartar'))) return;
@@ -75,50 +81,95 @@ function Inner() {
   const step = draft?.steps?.[cur];
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: 120 }}
-        refreshControl={<RefreshControl refreshing={wfs.refreshing} onRefresh={() => { wfs.refresh(); runsQ.reload(); }} tintColor={theme.accent} />}>
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 120 + insets.bottom }}
+        refreshControl={<RefreshControl refreshing={wfs.refreshing} onRefresh={() => { wfs.refresh(); runsQ.reload(); }} tintColor={t.accent} colors={[t.accent]} />}
+      >
         <ErrorLine error={wfs.error} onRetry={() => wfs.reload()} />
         <View style={kitStyles.row}>
-          <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800', flex: 1 }}>Editor de workflows</Text>
-          <SmallBtn variant="primary" icon="add" label="Novo" onPress={startNew} />
+          <Text style={[s.heading, { color: t.text }]}>Editor de workflows</Text>
+          <GlassPill label="Novo" icon={{ sf: 'plus', fallback: 'add', color: t.accent }} onPress={startNew} />
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
           {list.map((w) => <Chip key={w.id} label={w.name} on={w.id === sel && !(dirty && !draft?.id)} onPress={() => choose(w.id)} />)}
-          {!list.length && !draft ? <Text style={kitStyles.muted}>Nenhum workflow ainda. Toque em Novo para montar o primeiro.</Text> : null}
+          {!list.length && !draft ? <Text style={ops.muted}>Nenhum workflow ainda. Toque em Novo para montar o primeiro.</Text> : null}
         </ScrollView>
 
         {draft ? (
           <>
-            <TextInput accessibilityLabel="Nome" style={kitStyles.input} value={draft.name} onChangeText={(v) => { setDraft({ ...draft, name: v }); setDirty(true); }} />
-            <TextInput accessibilityLabel="Cron" style={[kitStyles.input, { fontFamily: 'monospace' }]} placeholder="cron (opcional)" placeholderTextColor={theme.muted} autoCapitalize="none" autoCorrect={false}
-              value={draft.cron} onChangeText={(v) => { setDraft({ ...draft, cron: v }); setDirty(true); }} />
+            <Card style={{ gap: 10 }}>
+              <Input accessibilityLabel="Nome" value={draft.name} onChangeText={(v) => { setDraft({ ...draft, name: v }); setDirty(true); }} placeholder="Nome do workflow" />
+              <Input
+                accessibilityLabel="Cron"
+                style={{ fontFamily: mono }}
+                placeholder="cron (opcional)"
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={draft.cron}
+                onChangeText={(v) => { setDraft({ ...draft, cron: v }); setDirty(true); }}
+              />
+            </Card>
 
-            <View style={s.start}><Text style={s.startText}>Gatilho{draft.cron ? ' · ' + draft.cron : ' · manual'}</Text></View>
+            <View style={[s.start, { backgroundColor: t.sunken, borderColor: t.border }]}>
+              <NativeIcon sf="bolt.fill" fallback="flash" size={12} color={t.muted} />
+              <Text style={[s.startText, { color: t.muted }]}>Gatilho{draft.cron ? ' · ' + draft.cron : ' · manual'}</Text>
+            </View>
             {draft.steps.map((st, i) => {
-              const K = KINDS[st.type] || KINDS.bot; const state = stat(i);
+              const K = KINDS[st.type] || KINDS.bot;
+              const state = stat(i);
               return (
                 <View key={st.id + i}>
-                  <View style={s.link}><Pressable hitSlop={8} accessibilityLabel="Inserir bloco aqui" onPress={() => add('bot', i)} style={s.ins}><Ionicons name="add" size={14} color={theme.accent} /></Pressable></View>
-                  <Pressable onPress={() => { setCur(i); setInspector(true); }} style={[s.node, { borderLeftColor: K.color }, i === cur && { borderColor: K.color }, state === 'live' && { backgroundColor: K.color + '22' }]}>
-                    <View style={[s.nodeIc, { backgroundColor: K.color + '2b' }]}><Ionicons name={K.icon} size={17} color={K.color} /></View>
+                  <View style={s.link}>
+                    <View style={[s.wire, { backgroundColor: t.border }]} />
+                    <Pressable hitSlop={8} accessibilityLabel="Inserir bloco aqui" onPress={() => add('bot', i)}>
+                      <GlassSurface isInteractive style={s.ins}>
+                        <NativeIcon sf="plus" fallback="add" size={12} color={t.accent} weight="bold" />
+                      </GlassSurface>
+                    </Pressable>
+                  </View>
+                  <Pressable
+                    onPress={() => {
+                      haptic.selection();
+                      setCur(i);
+                      setInspector(true);
+                    }}
+                    style={[
+                      s.node,
+                      {
+                        backgroundColor: state === 'live' ? K.color + '20' : t.card,
+                        borderColor: i === cur ? K.color : t.border,
+                        borderLeftColor: K.color,
+                      },
+                    ]}
+                  >
+                    <View style={[s.nodeIc, { backgroundColor: K.color + '24' }]}>
+                      <NativeIcon sf={K.sf} fallback={K.icon} size={17} color={K.color} weight="semibold" />
+                    </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={{ color: theme.text, fontWeight: '800' }} numberOfLines={1}>{st.name}</Text>
-                      <Text style={kitStyles.muted}>{K.label}{st.type === 'bot' ? ' · ' + (st.bot || 'default') : ''}</Text>
+                      <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }} numberOfLines={1}>{st.name}</Text>
+                      <Text style={ops.muted}>{K.label}{st.type === 'bot' ? ' · ' + (st.bot || 'default') : ''}</Text>
                     </View>
                     {state ? <Badge kind={state === 'ok' ? 'ok' : state === 'err' ? 'err' : 'warn'}>{state === 'live' ? 'rodando' : state === 'ok' ? 'ok' : state === 'err' ? 'erro' : 'aguarda'}</Badge> : null}
-                    <IconBtn icon="chevron-up" label="Subir" size={18} color={theme.muted} disabled={i === 0} onPress={() => move(i, i - 1)} />
-                    <IconBtn icon="chevron-down" label="Descer" size={18} color={theme.muted} disabled={i === draft.steps.length - 1} onPress={() => move(i, i + 1)} />
+                    <IconBtn icon="chevron-up" sf="chevron.up" label="Subir" size={17} color={t.muted} disabled={i === 0} onPress={() => move(i, i - 1)} />
+                    <IconBtn icon="chevron-down" sf="chevron.down" label="Descer" size={17} color={t.muted} disabled={i === draft.steps.length - 1} onPress={() => move(i, i + 1)} />
                   </Pressable>
                 </View>
               );
             })}
-            <View style={s.link} />
-            <View style={s.start}><Text style={s.startText}>Fim</Text></View>
+            <View style={s.link}>
+              <View style={[s.wire, { backgroundColor: t.border }]} />
+            </View>
+            <View style={[s.start, { backgroundColor: t.sunken, borderColor: t.border }]}>
+              <NativeIcon sf="flag.checkered" fallback="checkmark-circle-outline" size={12} color={t.muted} />
+              <Text style={[s.startText, { color: t.muted }]}>Fim</Text>
+            </View>
 
-            <Label>Blocos</Label>
+            <SectionHeader title="Adicionar bloco" />
             <View style={kitStyles.wrap}>
-              {Object.entries(KINDS).map(([k, v]) => <Chip key={k} label={v.label} icon={v.icon} onPress={() => add(k)} />)}
+              {Object.entries(KINDS).map(([k, v]) => <Chip key={k} label={v.label} icon={v.icon} sf={v.sf} onPress={() => add(k)} />)}
             </View>
           </>
         ) : null}
@@ -137,11 +188,13 @@ function Inner() {
       </Sheet>
 
       {draft ? (
-        <View style={s.bar}>
-          <Text style={[kitStyles.muted, { flex: 1 }]} numberOfLines={1}>{dirty ? 'Alterações não salvas' : run ? 'Última execução: ' + run.status : 'Salvo'}</Text>
-          {draft.id ? <IconBtn icon="trash-outline" label="Remover workflow" color={theme.danger} onPress={remove} /> : null}
-          {draft.id ? <SmallBtn icon="flash-outline" label="Rodar" disabled={dirty || busy === 'run'} onPress={runNow} /> : null}
-          <SmallBtn variant="primary" icon="save-outline" label="Salvar" disabled={!dirty} busy={busy === 'save'} onPress={save} />
+        <View pointerEvents="box-none" style={[s.barWrap, { bottom: Math.max(insets.bottom, 12) }]}>
+          <GlassSurface style={s.bar}>
+            <Text style={[ops.muted, { flex: 1 }]} numberOfLines={1}>{dirty ? 'Alterações não salvas' : run ? 'Última: ' + run.status : 'Salvo'}</Text>
+            {draft.id ? <IconBtn icon="trash-outline" label="Remover workflow" color={t.danger} onPress={remove} /> : null}
+            {draft.id ? <SmallBtn icon="flash-outline" label="Rodar" disabled={dirty || busy === 'run'} onPress={runNow} /> : null}
+            <SmallBtn variant="primary" icon="save-outline" sf="square.and.arrow.down" label="Salvar" disabled={!dirty} busy={busy === 'save'} onPress={save} />
+          </GlassSurface>
         </View>
       ) : null}
     </View>
@@ -149,11 +202,14 @@ function Inner() {
 }
 
 const s = StyleSheet.create({
-  start: { alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999, backgroundColor: theme.cardAlt, borderWidth: 1, borderColor: theme.border },
-  startText: { color: theme.muted, fontSize: 12.5, fontWeight: '700' },
-  link: { height: 22, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 0 },
-  ins: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.cardAlt, borderWidth: 1, borderColor: theme.border },
-  node: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 14, backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border, borderLeftWidth: 4 },
+  heading: { fontSize: 19, fontWeight: '700', flex: 1, letterSpacing: -0.3 },
+  start: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
+  startText: { fontSize: 12.5, fontWeight: '600' },
+  link: { height: 28, alignItems: 'center', justifyContent: 'center' },
+  wire: { position: 'absolute', top: 0, bottom: 0, width: 1.5 },
+  ins: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  node: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderLeftWidth: 4 },
   nodeIc: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  bar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, paddingBottom: 18, backgroundColor: theme.card, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border },
+  barWrap: { position: 'absolute', left: 14, right: 14 },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 24 },
 });

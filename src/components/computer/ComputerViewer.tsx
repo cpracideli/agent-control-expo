@@ -43,8 +43,8 @@ const ComputerViewer = forwardRef<ViewerHandle, Props>(function ComputerViewer({
       <WebView
         ref={web}
         source={source}
-        style={{ flex: 1, backgroundColor: '#0b0d12' }}
-        containerStyle={{ backgroundColor: '#0b0d12' }}
+        style={{ flex: 1, backgroundColor: '#000000' }}
+        containerStyle={{ backgroundColor: '#000000' }}
         originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled

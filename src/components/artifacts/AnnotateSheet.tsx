@@ -2,15 +2,15 @@
 // O web desenha num <canvas>; aqui a composição (imagem + retângulo vermelho → PNG) é feita num WebView invisível,
 // a partir da imagem baixada localmente (data URL, sem problema de CORS/canvas "tainted").
 import React, { useRef, useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { useRouter } from 'expo-router';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
 import { authHeaders } from '@/lib/api';
 import { artifactFileUrl, artifactsApi, downloadArtifact, type Artifact } from '@/lib/artifacts/api';
 import { useLoad } from '@/lib/ops/util';
-import { Label, MenuRow, Sheet, SmallBtn, kitStyles, useToast } from '@/components/ops/kit';
+import { Label, MenuRow, Sheet, SmallBtn, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -36,6 +36,8 @@ const composeHtml = (dataUrl: string, rect: Rect | null) => `<!doctype html><htm
 </script></body></html>`;
 
 export default function AnnotateSheet({ item, onClose }: { item: Artifact; onClose: () => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const router = useRouter();
   const chats = useLoad(() => artifactsApi.chats(), []);
@@ -92,9 +94,9 @@ export default function AnnotateSheet({ item, onClose }: { item: Artifact; onClo
 
   return (
     <Sheet visible full title={'Anotar: ' + item.origName} onClose={onClose}>
-      <Text style={kitStyles.muted}>Arraste sobre a imagem para destacar a área.</Text>
+      <Text style={ops.muted}>Arraste sobre a imagem para destacar a área.</Text>
       <View
-        style={{ width: '100%', aspectRatio: ratio, borderRadius: 10, overflow: 'hidden', borderWidth: 1, borderColor: theme.border, backgroundColor: '#000' }}
+        style={{ width: '100%', aspectRatio: ratio, borderRadius: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: '#000000' }}
         onLayout={(e) => { box.current = { w: e.nativeEvent.layout.width || 1, h: e.nativeEvent.layout.height || 1 }; }}
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
@@ -114,17 +116,17 @@ export default function AnnotateSheet({ item, onClose }: { item: Artifact; onClo
           ) : null}
         </View>
       </View>
-      {rect && rect.w > 0.005 ? <SmallBtn icon="close-circle-outline" label="Limpar destaque" onPress={() => setRect(null)} /> : null}
+      {rect && rect.w > 0.005 ? <SmallBtn icon="close-circle-outline" sf="xmark.circle" label="Limpar destaque" onPress={() => setRect(null)} /> : null}
 
       <Label>Enviar para conversa</Label>
       <MenuRow icon="chatbubbles-outline" label={target?.title || (chats.loading ? 'Carregando…' : 'Nenhuma conversa web')} sub="Toque para trocar"
         onPress={webChats.length ? () => setPickOpen(true) : undefined} />
       <Label>Comentário / instrução</Label>
-      <TextInput style={[kitStyles.input, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={note} onChangeText={setNote}
-        placeholder="O que ajustar ou analisar nesta área?" placeholderTextColor={theme.muted} />
+      <TextInput style={[ops.input, { minHeight: 76, textAlignVertical: 'top' }]} multiline value={note} onChangeText={setNote}
+        placeholder="O que ajustar ou analisar nesta área?" placeholderTextColor={t.muted} />
       <View style={[kitStyles.row, { justifyContent: 'flex-end' }]}>
         <SmallBtn label="Cancelar" onPress={onClose} />
-        <SmallBtn variant="primary" icon="send" label="Enviar anotação" busy={busy} disabled={!webChats.length} onPress={submit} />
+        <SmallBtn variant="primary" icon="send" sf="paperplane.fill" label="Enviar anotação" busy={busy} disabled={!webChats.length} onPress={submit} />
       </View>
 
       {composeDoc ? (

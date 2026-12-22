@@ -5,15 +5,17 @@
 // /api/bridge/computer/events.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import type { SFSymbol } from 'sf-symbols-typescript';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { theme } from '@/constants/theme';
+import { useTheme, type ThemeColors } from '@/constants/theme';
+import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
+import { GroupedList, GroupedRow } from '@/components/ui';
 import { ago, useAction, useLoad } from '@/lib/ops/util';
-import { ErrorLine, MenuRow, Sheet, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, useToast, type IconName } from '@/components/ops/kit';
+import { ErrorLine, Sheet, SmallBtn, ToastHost, confirmAsk, haptic, iconToSf, kitStyles, useOpsStyles, useToast, type IconName } from '@/components/ops/kit';
 import {
   BADGE_HIDE_MS, CURSOR_HIDE_MS, CURSOR_PREF_KEY, DEFAULT_ZOOM, T, computerApi, computerUrls, extractDomain, formatCursorBadge, parseTs, secretMatchesDomain,
   type ComputerStatus, type Cursor, type Frame, type PointerMode, type Rect, type Ripple, type Secret, type Viewport, type VncState, type Zoom,
@@ -32,6 +34,9 @@ export default function ComputerScreen() {
 type SheetKind = null | 'vault' | 'more' | 'timeline' | 'bridge';
 
 function Inner() {
+  const t = useTheme();
+  const ops = useOpsStyles();
+  const s = useMemo(() => makeStyles(t), [t]);
   const toast = useToast();
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
@@ -524,15 +529,17 @@ function Inner() {
 
   const who = (
     <View style={[s.who, running ? (human ? s.whoHuman : s.whoBot) : null]}>
-      {running ? (human ? <Ionicons name="hand-left" size={13} color={theme.warn} /> : <Dot color={theme.ok} />) : <Dot color={theme.muted} />}
-      <Text style={[s.whoText, running && { color: human ? theme.warn : theme.ok }]} numberOfLines={1}>{running ? (human ? T.youHaveControl : 'Bot no controle') : T.stoppedState}</Text>
+      {running ? (human ? <NativeIcon sf="hand.raised.fill" fallback="hand-left" size={13} color={t.warn} /> : <Dot color={t.ok} />) : <Dot color={t.muted} />}
+      <Text style={[s.whoText, running && { color: human ? t.warn : t.ok }]} numberOfLines={1}>
+        {running ? (human ? T.youHaveControl : 'Bot no controle') : T.stoppedState}
+      </Text>
     </View>
   );
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' && !fs ? 90 : 0}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' && !fs ? 90 : 0}>
       <Stack.Screen options={{ headerShown: !fs }} />
-      <StatusBar hidden={fs} style="light" />
+      <StatusBar hidden={fs} style={fs || t.isDark ? 'light' : 'dark'} />
 
       {!fs ? (
         <View style={s.top}>
@@ -540,12 +547,12 @@ function Inner() {
           <View style={kitStyles.row}>
             {who}
             <View style={{ flex: 1 }} />
-            {streamStatus ? <StreamPill kind={streamStatus.kind} label={streamStatus.label} /> : currentDomain ? <Text style={kitStyles.muted} numberOfLines={1}>{currentDomain}</Text> : null}
+            {streamStatus ? <StreamPill kind={streamStatus.kind} label={streamStatus.label} /> : currentDomain ? <Text style={ops.muted} numberOfLines={1}>{currentDomain}</Text> : null}
           </View>
           {sseState === 'error' ? (
             <View style={s.sseAlert} accessibilityRole="alert">
-              <Ionicons name="cloud-offline-outline" size={14} color={theme.warn} />
-              <Text style={{ color: theme.warn, fontSize: 12.5, flex: 1 }}>Eventos ao vivo desconectados · reconectando automaticamente…</Text>
+              <NativeIcon sf="icloud.slash" fallback="cloud-offline-outline" size={14} color={t.warn} />
+              <Text style={{ color: t.warn, fontSize: 12.5, flex: 1 }}>Eventos ao vivo desconectados · reconectando automaticamente…</Text>
             </View>
           ) : null}
           {needBanner(false)}
@@ -554,44 +561,49 @@ function Inner() {
 
       {/* A caixa do viewer fica sempre na mesma posição da árvore: entrar/sair da tela cheia não recria a WebView. */}
       <View style={fs ? [StyleSheet.absoluteFill, s.fsBox] : [s.screenBox, { height: viewerH }, human && running && s.screenHuman]}>
-        {!d && st.loading ? <ActivityIndicator style={{ flex: 1 }} color={theme.accent} />
+        {!d && st.loading ? <ActivityIndicator style={{ flex: 1 }} color={t.accent} />
           : running ? (
             <>
               <ComputerViewer key={viewerKey} ref={viewerRef} onViewerMessage={onViewerMessage} onLoadEnd={onViewerLoad} />
               {vncState === 'connecting' ? (
                 <View style={s.skeleton} pointerEvents="none">
-                  <View style={s.skelCard}><ActivityIndicator color={theme.accent} /><Text style={{ color: theme.text }}>Conectando à tela remota…</Text></View>
+                  <GlassSurface style={s.skelCard}>
+                    <ActivityIndicator color={t.accent} />
+                    <Text style={{ color: t.text, fontWeight: '500' }}>Conectando à tela remota…</Text>
+                  </GlassSurface>
                 </View>
               ) : null}
               {vncState === 'reconnecting' || vncState === 'disconnected' ? (
-                <View style={[s.stateBar, { top: fs ? insets.top + 54 : 8, borderColor: vncState === 'disconnected' ? theme.danger : theme.warn }]}>
-                  <Dot color={vncState === 'disconnected' ? theme.danger : theme.warn} />
-                  <Text style={{ color: theme.text, fontSize: 12.5, flex: 1 }}>{vncState === 'disconnected' ? 'Conexão VNC perdida' : 'Reconectando à tela remota…'}</Text>
-                  <SmallBtn icon="refresh" label="Reconectar" onPress={reconnectViewer} />
-                </View>
+                <GlassSurface style={[s.stateBar, { top: fs ? insets.top + 54 : 8, borderColor: vncState === 'disconnected' ? t.danger : t.warn }]}>
+                  <Dot color={vncState === 'disconnected' ? t.danger : t.warn} />
+                  <Text style={{ color: t.text, fontSize: 12.5, fontWeight: '500', flex: 1 }}>{vncState === 'disconnected' ? 'Conexão VNC perdida' : 'Reconectando à tela remota…'}</Text>
+                  <SmallBtn icon="refresh" sf="arrow.clockwise" label="Reconectar" onPress={reconnectViewer} />
+                </GlassSurface>
               ) : null}
               <BotCursorOverlay visible={running && !human && cursorEnabled} rect={canvasRect} fb={fbSize} viewport={viewportRect} cursor={cursor} badge={cursorBadge} ripples={ripples} />
               {fs ? (
                 <>
                   {!hudVisible ? (
-                    <Pressable onPress={() => bumpHud()} style={[s.fsHandle, { top: insets.top + 6 }]} accessibilityLabel="Mostrar controles">
-                      <Dot color={human ? theme.warn : theme.ok} />
-                      <Text style={{ color: '#fff', fontWeight: '700', fontSize: 12.5 }}>{human ? 'Você' : 'Bot'}</Text>
-                      <Ionicons name="chevron-down" size={14} color="#fff" />
+                    <Pressable onPress={() => { glassHaptic.light(); bumpHud(); }} style={[s.fsHandleWrap, { top: insets.top + 6 }]} accessibilityLabel="Mostrar controles">
+                      <GlassSurface isInteractive style={s.fsHandle}>
+                        <Dot color={human ? t.warn : t.ok} />
+                        <Text style={{ color: t.text, fontWeight: '700', fontSize: 12.5 }}>{human ? 'Você' : 'Bot'}</Text>
+                        <NativeIcon sf="chevron.down" fallback="chevron-down" size={13} color={t.text} weight="semibold" />
+                      </GlassSurface>
                     </Pressable>
                   ) : (
                     <View style={[s.hud, { top: insets.top + 6, left: insets.left + 8, right: insets.right + 8 }]}>
-                      <View style={s.hudCap}>
-                        <Dot color={human ? theme.warn : theme.ok} />
+                      <GlassSurface style={s.hudCap}>
+                        <Dot color={human ? t.warn : t.ok} />
                         <Text style={s.hudLbl} numberOfLines={1}>{human ? T.youHaveControl : 'Bot no controle'}</Text>
                         <View style={{ flex: 1 }} />
-                        <SmallBtn icon={human ? 'eye-outline' : 'hand-left-outline'} label={human ? 'Devolver' : 'Assumir'} variant={human ? 'warn' : 'primary'} busy={busy === 'ctrl'} onPress={toggleControl} />
-                        <HudIcon icon="keypad-outline" label="Teclado remoto" on={kbdOpen} disabled={!human} onPress={toggleRemoteKeyboard} />
-                        <HudIcon icon="key-outline" label="Cofre" dot={suggestedSecrets.length > 0} onPress={() => setSheet('vault')} />
-                        <HudIcon icon="pin-outline" label={hudPinned ? 'Desafixar HUD' : 'Fixar HUD'} on={hudPinned} onPress={() => setHudPinned((v) => !v)} />
-                        <HudIcon icon="contract-outline" label="Sair da tela cheia" onPress={exitFullscreen} />
-                        <HudIcon icon="chevron-up" label="Recolher controles" disabled={needs} onPress={() => { setHudPinned(false); clearHudTimer(); setHudOpen(false); }} />
-                      </View>
+                        <SmallBtn icon={human ? 'eye-outline' : 'hand-left-outline'} sf={human ? 'eye' : 'hand.raised'} label={human ? 'Devolver' : 'Assumir'} variant={human ? 'warn' : 'primary'} busy={busy === 'ctrl'} onPress={toggleControl} />
+                        <HudIcon icon="keypad-outline" sf="keyboard" label="Teclado remoto" on={kbdOpen} disabled={!human} onPress={toggleRemoteKeyboard} />
+                        <HudIcon icon="key-outline" sf="key" label="Cofre" dot={suggestedSecrets.length > 0} onPress={() => setSheet('vault')} />
+                        <HudIcon icon="pin-outline" sf={hudPinned ? 'pin.fill' : 'pin'} label={hudPinned ? 'Desafixar HUD' : 'Fixar HUD'} on={hudPinned} onPress={() => setHudPinned((v) => !v)} />
+                        <HudIcon icon="contract-outline" sf="arrow.down.right.and.arrow.up.left" label="Sair da tela cheia" onPress={exitFullscreen} />
+                        <HudIcon icon="chevron-up" sf="chevron.up" label="Recolher controles" disabled={needs} onPress={() => { setHudPinned(false); clearHudTimer(); setHudOpen(false); }} />
+                      </GlassSurface>
                       {zoomControls(true)}
                       {needBanner(true)}
                     </View>
@@ -603,45 +615,53 @@ function Inner() {
           ) : <EmptyOff busy={busy} onStart={start} />}
       </View>
 
-      {!fs && running && human && kbdOpen ? <View style={{ paddingHorizontal: 10, paddingTop: 8 }}>{keyboardBar(false)}</View> : null}
+      {!fs && running && human && kbdOpen ? <View style={{ paddingHorizontal: 12, paddingTop: 8 }}>{keyboardBar(false)}</View> : null}
 
       {!fs ? (
         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-          contentContainerStyle={{ padding: 12, gap: 12, paddingBottom: insets.bottom + 24 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} />}>
-          <View style={s.mbar}>
+          contentContainerStyle={{ padding: 14, gap: 14, paddingBottom: insets.bottom + 24 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={t.accent} colors={[t.accent]} />}>
+          <GlassSurface style={s.mbar}>
             {!running ? (
-              <BarBtn icon="play" label="Iniciar" primary busy={busy === 'start'} onPress={start} />
+              <BarBtn icon="play" sf="play.fill" label="Iniciar" primary busy={busy === 'start'} onPress={start} />
             ) : human ? (
-              <BarBtn icon="eye-outline" label="Devolver" warn busy={busy === 'ctrl'} onPress={toggleControl} />
+              <BarBtn icon="eye-outline" sf="eye" label="Devolver" warn busy={busy === 'ctrl'} onPress={toggleControl} />
             ) : (
-              <BarBtn icon="hand-left-outline" label="Assumir" primary busy={busy === 'ctrl'} onPress={toggleControl} />
+              <BarBtn icon="hand-left-outline" sf="hand.raised" label="Assumir" primary busy={busy === 'ctrl'} onPress={toggleControl} />
             )}
-            <BarBtn icon="keypad-outline" label="Teclado" on={kbdOpen} disabled={!running || !human} onPress={toggleRemoteKeyboard} />
-            <BarBtn icon="key-outline" label="Cofre" dot={suggestedSecrets.length > 0} disabled={!running} onPress={() => setSheet('vault')} />
-            <BarBtn icon="expand-outline" label="Tela cheia" disabled={!running} onPress={fullscreen} />
-            <BarBtn icon="ellipsis-horizontal" label="Mais" onPress={() => setSheet('more')} />
-          </View>
+            <BarBtn icon="keypad-outline" sf="keyboard" label="Teclado" on={kbdOpen} disabled={!running || !human} onPress={toggleRemoteKeyboard} />
+            <BarBtn icon="key-outline" sf="key" label="Cofre" dot={suggestedSecrets.length > 0} disabled={!running} onPress={() => setSheet('vault')} />
+            <BarBtn icon="expand-outline" sf="arrow.up.left.and.arrow.down.right" label="Tela cheia" disabled={!running} onPress={fullscreen} />
+            <BarBtn icon="ellipsis-horizontal" sf="ellipsis" label="Mais" onPress={() => setSheet('more')} />
+          </GlassSurface>
 
           {zoomControls(true)}
 
           {running ? (
             <View style={s.urlRow}>
-              <Ionicons name={isHttps ? 'lock-closed' : 'globe-outline'} size={15} color={isHttps ? theme.ok : theme.muted} />
-              <TextInput value={url} onChangeText={setUrl} placeholder={d?.currentUrl || 'https://...'} placeholderTextColor={theme.muted}
+              <NativeIcon sf={isHttps ? 'lock.fill' : 'globe'} fallback={isHttps ? 'lock-closed' : 'globe-outline'} size={15} color={isHttps ? t.ok : t.muted} />
+              <TextInput value={url} onChangeText={setUrl} placeholder={d?.currentUrl || 'https://...'} placeholderTextColor={t.muted}
                 style={s.urlInput} autoCapitalize="none" autoCorrect={false} keyboardType="url" returnKeyType="go" onSubmitEditing={openUrl} accessibilityLabel={T.openUrl} />
               <SmallBtn label={T.go} variant="primary" busy={busy === 'open'} disabled={!url.trim()} onPress={openUrl} />
             </View>
           ) : null}
 
-          {running && vncState === 'disconnected' ? <SmallBtn icon="refresh" label={T.reconnect} onPress={reconnectViewer} /> : null}
+          {running && vncState === 'disconnected' ? <SmallBtn icon="refresh" sf="arrow.clockwise" label={T.reconnect} onPress={reconnectViewer} /> : null}
 
-          <View style={{ gap: 8 }}>
-            <MenuRow icon="time-outline" label="Linha do tempo" sub={`${frames.length} ${frames.length === 1 ? 'frame' : 'frames'}${lastFrame ? ' · último: "' + lastFrame.label + '" há ' + ago(lastFrame.at) : ''}`}
-              onPress={() => setSheet('timeline')} right={<Ionicons name="chevron-forward" size={17} color={theme.muted} />} />
-            <MenuRow icon="laptop-outline" label="Local Bridge" sub={lbStats.total > 0 ? `${lbStats.online} de ${lbStats.total} online` : 'Conectar seu Mac ou PC pessoal'}
-              onPress={() => { setLbStats(null); setSheet('bridge'); }} right={<Ionicons name="chevron-forward" size={17} color={theme.muted} />} />
-          </View>
+          <GroupedList>
+            <GroupedRow
+              icon={{ sf: 'clock.fill', fallback: 'time-outline', color: t.indigo }}
+              title="Linha do tempo"
+              subtitle={`${frames.length} ${frames.length === 1 ? 'frame' : 'frames'}${lastFrame ? ' · último: "' + lastFrame.label + '" há ' + ago(lastFrame.at) : ''}`}
+              onPress={() => setSheet('timeline')}
+            />
+            <GroupedRow
+              icon={{ sf: 'laptopcomputer', fallback: 'laptop-outline', color: t.teal }}
+              title="Local Bridge"
+              subtitle={lbStats.total > 0 ? `${lbStats.online} de ${lbStats.total} online` : 'Conectar seu Mac ou PC pessoal'}
+              onPress={() => { setLbStats(null); setSheet('bridge'); }}
+            />
+          </GroupedList>
 
           {d ? <DetailsCard display={d.display} cdpUrl={d.cdpUrl} /> : null}
         </ScrollView>
@@ -680,52 +700,127 @@ function Inner() {
   );
 }
 
-function BarBtn({ icon, label, onPress, disabled, busy, primary, warn, on, dot }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean; busy?: boolean; primary?: boolean; warn?: boolean; on?: boolean; dot?: boolean }) {
-  const bg = primary ? theme.accent : warn ? theme.warn : on ? theme.accent + '33' : 'transparent';
-  const fg = primary || warn ? theme.accentText : on ? theme.accent : theme.text;
+function BarBtn({
+  icon,
+  sf,
+  label,
+  onPress,
+  disabled,
+  busy,
+  primary,
+  warn,
+  on,
+  dot,
+}: {
+  icon: IconName;
+  sf?: SFSymbol;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  busy?: boolean;
+  primary?: boolean;
+  warn?: boolean;
+  on?: boolean;
+  dot?: boolean;
+}) {
+  const t = useTheme();
+  const bg = primary ? t.accent : warn ? t.warn : on ? t.accent + '26' : 'transparent';
+  const fg = primary || warn ? t.accentText : on ? t.accent : t.text;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled, selected: !!on }} disabled={disabled || busy} onPress={onPress}
-      style={({ pressed }) => [s.barBtn, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.65 : 1 }]}>
-      {busy ? <ActivityIndicator size="small" color={fg} /> : <Ionicons name={icon} size={19} color={fg} />}
-      <Text style={[s.barLbl, { color: fg }]} numberOfLines={1}>{label}</Text>
-      {dot ? <View style={s.sugDot} /> : null}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: !!disabled, selected: !!on }}
+      disabled={disabled || busy}
+      onPress={() => {
+        glassHaptic.light();
+        onPress();
+      }}
+      style={({ pressed }) => [
+        base.barBtn,
+        { backgroundColor: bg, opacity: disabled ? 0.38 : pressed ? 0.72 : 1 },
+      ]}
+    >
+      {busy ? (
+        <ActivityIndicator size="small" color={fg} />
+      ) : (
+        <NativeIcon sf={sf || iconToSf(icon)} fallback={icon} size={18} color={fg} weight="semibold" />
+      )}
+      <Text style={[base.barLbl, { color: fg }]} numberOfLines={1}>{label}</Text>
+      {dot ? <View style={[base.sugDot, { backgroundColor: t.ok, borderColor: t.card }]} /> : null}
     </Pressable>
   );
 }
 
-function HudIcon({ icon, label, onPress, on, disabled, dot }: { icon: IconName; label: string; onPress: () => void; on?: boolean; disabled?: boolean; dot?: boolean }) {
+function HudIcon({
+  icon,
+  sf,
+  label,
+  onPress,
+  on,
+  disabled,
+  dot,
+}: {
+  icon: IconName;
+  sf?: SFSymbol;
+  label: string;
+  onPress: () => void;
+  on?: boolean;
+  disabled?: boolean;
+  dot?: boolean;
+}) {
+  const t = useTheme();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: !!on, disabled: !!disabled }} hitSlop={4} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [s.hudIcon, on && { backgroundColor: theme.accent + '44' }, { opacity: disabled ? 0.35 : pressed ? 0.6 : 1 }]}>
-      <Ionicons name={icon} size={17} color={on ? theme.accent : '#fff'} />
-      {dot ? <View style={[s.sugDot, { top: 3, right: 3 }]} /> : null}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: !!on, disabled: !!disabled }}
+      hitSlop={4}
+      disabled={disabled}
+      onPress={() => {
+        glassHaptic.light();
+        onPress();
+      }}
+      style={({ pressed }) => [
+        base.hudIcon,
+        on && { backgroundColor: t.accent + '2e' },
+        { opacity: disabled ? 0.35 : pressed ? 0.65 : 1 },
+      ]}
+    >
+      <NativeIcon sf={sf || iconToSf(icon)} fallback={icon} size={16} color={on ? t.accent : t.text} weight="semibold" />
+      {dot ? <View style={[base.sugDot, { top: 3, right: 3, backgroundColor: t.ok, borderColor: t.card }]} /> : null}
     </Pressable>
   );
 }
 
-const s = StyleSheet.create({
-  top: { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 8, gap: 8 },
-  who: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.cardAlt, flexShrink: 1 },
-  whoBot: { backgroundColor: theme.ok + '1a' },
-  whoHuman: { backgroundColor: theme.warn + '1f' },
-  whoText: { color: theme.muted, fontWeight: '700', fontSize: 12.5 },
-  sseAlert: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 8, borderRadius: 10, backgroundColor: theme.warn + '14', borderWidth: 1, borderColor: theme.warn + '55' },
-  screenBox: { backgroundColor: '#0b0d12', overflow: 'hidden', borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  screenHuman: { borderColor: theme.warn, borderTopWidth: 2, borderBottomWidth: 2 },
-  fsBox: { backgroundColor: '#000', zIndex: 50, elevation: 50 },
-  skeleton: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,13,18,0.85)' },
-  skelCard: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: theme.card, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  stateBar: { position: 'absolute', left: 8, right: 8, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(21,27,46,0.95)', borderRadius: 12, borderWidth: 1, paddingLeft: 10, paddingRight: 4, paddingVertical: 4 },
-  fsHandle: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(15,23,42,0.85)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.25)' },
-  hud: { position: 'absolute', gap: 8 },
-  hudCap: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(15,23,42,0.92)', borderRadius: 14, paddingLeft: 12, paddingRight: 6, paddingVertical: 6, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
-  hudLbl: { color: '#fff', fontWeight: '700', fontSize: 12.5, flexShrink: 1 },
-  hudIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  fsKbd: { position: 'absolute' },
-  mbar: { flexDirection: 'row', gap: 6, backgroundColor: theme.card, borderRadius: 16, padding: 6, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  barBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 8, borderRadius: 12 },
-  barLbl: { fontSize: 11, fontWeight: '700' },
-  sugDot: { position: 'absolute', top: 5, right: 10, width: 8, height: 8, borderRadius: 4, backgroundColor: theme.ok, borderWidth: 1, borderColor: theme.card },
-  urlRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: theme.card, borderRadius: 14, paddingLeft: 12, paddingRight: 6, paddingVertical: 5, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  urlInput: { flex: 1, color: theme.text, fontSize: 15, paddingVertical: 8 },
+const base = StyleSheet.create({
+  barBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 8, borderRadius: 14 },
+  barLbl: { fontSize: 11, fontWeight: '600' },
+  hudIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  sugDot: { position: 'absolute', top: 5, right: 10, width: 8, height: 8, borderRadius: 4, borderWidth: 1 },
 });
+
+const makeStyles = (t: ThemeColors) =>
+  StyleSheet.create({
+    top: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 8, gap: 8 },
+    who: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: t.sunken, flexShrink: 1 },
+    whoBot: { backgroundColor: t.ok + '1a' },
+    whoHuman: { backgroundColor: t.warn + '1f' },
+    whoText: { color: t.muted, fontWeight: '600', fontSize: 12.5 },
+    sseAlert: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 10, borderRadius: 14, backgroundColor: t.warn + '16', borderWidth: StyleSheet.hairlineWidth, borderColor: t.warn + '55' },
+    screenBox: { backgroundColor: '#000000', overflow: 'hidden', borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: t.border },
+    screenHuman: { borderColor: t.warn, borderTopWidth: 2, borderBottomWidth: 2 },
+    fsBox: { backgroundColor: '#000000', zIndex: 50, elevation: 50 },
+    skeleton: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.65)' },
+    skelCard: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 999 },
+    stateBar: { position: 'absolute', left: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 18, borderWidth: 1, paddingLeft: 12, paddingRight: 6, paddingVertical: 6 },
+    fsHandleWrap: { position: 'absolute', alignSelf: 'center' },
+    fsHandle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999 },
+    hud: { position: 'absolute', gap: 8 },
+    hudCap: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingLeft: 14, paddingRight: 6, paddingVertical: 6 },
+    hudLbl: { color: t.text, fontWeight: '700', fontSize: 12.5, flexShrink: 1 },
+    fsKbd: { position: 'absolute' },
+    mbar: { flexDirection: 'row', gap: 4, borderRadius: t.radius, padding: 6 },
+    urlRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: t.card, borderRadius: 16, paddingLeft: 14, paddingRight: 6, paddingVertical: 5, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border },
+    urlInput: { flex: 1, color: t.text, fontSize: 15, paddingVertical: 8 },
+  });

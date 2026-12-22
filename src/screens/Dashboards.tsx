@@ -1,17 +1,18 @@
 // Páginas e Mini-Apps: lista com busca/filtros, prévia ao vivo (WebView + window.PageData), criar/editar, modelos,
 // histórico de versões, dados persistentes, link público (copiar/compartilhar) e remoção. Deep link: /dashboards?id=ID.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Linking, Modal, Pressable, RefreshControl, Share, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { theme } from '@/constants/theme';
+import { useTheme, type ThemeColors } from '@/constants/theme';
+import { GlassSurface, NativeIcon } from '@/components/glass';
+import { Card, SegmentedControl } from '@/components/ui';
 import { PG_FILTERS, filterPages, pagesApi, publicUrlOf, type PageItem } from '@/lib/dashboards/api';
 import { MINI_APP_HTML } from '@/lib/dashboards/templates';
 import { botsApi } from '@/lib/bots/api';
 import { ago, useAction, useLoad } from '@/lib/ops/util';
-import { Badge, Chip, Empty, ErrorLine, IconBtn, MenuRow, Sheet, Skeleton, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, mono, useToast } from '@/components/ops/kit';
+import { Badge, Empty, ErrorLine, IconBtn, MenuRow, Sheet, Skeleton, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import PagePreview from '@/components/dashboards/PagePreview';
 import TemplateGallery from '@/components/dashboards/TemplateGallery';
 import { PageDataSheet, PageForm, PageHistorySheet } from '@/components/dashboards/sheets';
@@ -23,15 +24,25 @@ export default function DashboardsScreen() {
 const metaOf = (p: PageItem, withRev = false) => [p.botName || p.bot, withRev ? 'v' + (p.revisions || 1) : '', p.updated ? ago(p.updated) : '', p.public ? 'pública' : 'privada'].filter(Boolean).join(' · ');
 
 function PageIcon({ p, size = 17 }: { p: PageItem; size?: number }) {
-  const c = p.hasData ? theme.ok : theme.accent;
+  const t = useTheme();
+  const c = p.hasData ? t.ok : t.accent;
   return (
-    <View style={[s.ic, { backgroundColor: c + '22' }]}>
-      <Ionicons name={p.hasData ? 'sparkles-outline' : 'code-slash-outline'} size={size} color={c} />
+    <View style={[base.ic, { backgroundColor: c + '1f' }]}>
+      <NativeIcon
+        sf={p.hasData ? 'sparkles' : 'chevron.left.forwardslash.chevron.right'}
+        fallback={p.hasData ? 'sparkles-outline' : 'code-slash-outline'}
+        size={size}
+        color={c}
+        weight="semibold"
+      />
     </View>
   );
 }
 
 function Inner() {
+  const t = useTheme();
+  const ops = useOpsStyles();
+  const s = useMemo(() => makeStyles(t), [t]);
   const toast = useToast();
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string }>();
@@ -80,6 +91,11 @@ function Inner() {
   const newMini = () => setForm({ title: 'Lista Interativa', description: 'Mini-App com estado persistente via window.PageData', html: MINI_APP_HTML });
   const bump = () => { reload(); setRev((n) => n + 1); };
 
+  const filterOptions = useMemo(
+    () => PG_FILTERS.map(([k, l]) => ({ value: k, label: k === 'all' ? `${l} (${all.length})` : l })),
+    [all.length],
+  );
+
   // Mesmo conjunto de ações do web (barra da prévia + menu de contexto).
   const actions = (p: PageItem, close: () => void) => {
     const pub = publicUrlOf(p);
@@ -105,43 +121,53 @@ function Inner() {
   };
 
   const renderItem = ({ item: p }: { item: PageItem }) => (
-    <Pressable onPress={() => { haptic('select'); setOpenId(p.id); }} onLongPress={() => { haptic('medium'); setMenuId(p.id); }}
-      style={({ pressed }) => [s.card, pressed && { opacity: 0.75 }]}>
-      <View style={kitStyles.row}>
-        <PageIcon p={p} />
-        <View style={{ flex: 1, gap: 2 }}>
-          <View style={kitStyles.row}>
-            <Text style={s.title} numberOfLines={1}>{p.title}</Text>
-            {p.hasData ? <Badge kind="ok" small>App</Badge> : null}
+    <Pressable
+      onPress={() => { haptic('select'); setOpenId(p.id); }}
+      onLongPress={() => { haptic('medium'); setMenuId(p.id); }}
+      style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
+    >
+      <Card style={{ padding: 14 }}>
+        <View style={kitStyles.row}>
+          <PageIcon p={p} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <View style={kitStyles.row}>
+              <Text style={s.title} numberOfLines={1}>{p.title}</Text>
+              {p.hasData ? <Badge kind="ok" small>App</Badge> : null}
+            </View>
+            <Text style={ops.muted} numberOfLines={1}>{p.description || '/' + p.id}</Text>
+            <Text style={ops.muted} numberOfLines={1}>{metaOf(p)}</Text>
           </View>
-          <Text style={kitStyles.muted} numberOfLines={1}>{p.description || '/' + p.id}</Text>
-          <Text style={kitStyles.muted} numberOfLines={1}>{metaOf(p)}</Text>
+          <IconBtn icon="ellipsis-horizontal" sf="ellipsis" label="Mais ações" color={t.muted} onPress={() => setMenuId(p.id)} />
         </View>
-        <IconBtn icon="ellipsis-horizontal" label="Mais ações" color={theme.muted} onPress={() => setMenuId(p.id)} />
-      </View>
+      </Card>
     </Pressable>
   );
 
   const header = (
-    <View style={{ gap: 10, paddingBottom: 6 }}>
+    <View style={{ gap: 12, paddingBottom: 6 }}>
       <View style={kitStyles.row}>
-        <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800', flex: 1 }}>Páginas e Mini-Apps</Text>
+        <Text style={{ color: t.text, fontSize: 20, fontWeight: '700', letterSpacing: -0.3, flex: 1 }}>Páginas e Mini-Apps</Text>
         <Badge>{String(all.length)}</Badge>
-        <SmallBtn variant="primary" icon="add" label="Nova" onPress={() => setAddOpen(true)} />
+        <SmallBtn variant="primary" icon="add" sf="plus" label="Nova" onPress={() => setAddOpen(true)} />
       </View>
-      <Text style={kitStyles.muted}>Dashboards, relatórios e documentos HTML criados pelos bots ou rotinas. Privados por padrão, com link público opcional.</Text>
+      <Text style={ops.muted}>Dashboards, relatórios e documentos HTML criados pelos bots ou rotinas. Privados por padrão, com link público opcional.</Text>
       <ErrorLine error={pages.error} onRetry={() => pages.reload()} />
-      <View style={s.search}>
-        <Ionicons name="search" size={16} color={theme.muted} />
-        <TextInput style={{ flex: 1, color: theme.text, fontSize: 15, paddingVertical: 9 }} value={q} onChangeText={setQ}
-          placeholder="Buscar páginas e mini-apps…" placeholderTextColor={theme.muted} returnKeyType="search" autoCorrect={false}
-          accessibilityLabel="Buscar páginas e mini-apps" />
-        {q ? <IconBtn icon="close-circle" size={18} color={theme.muted} label="Limpar busca" onPress={() => setQ('')} /> : null}
-      </View>
-      <View style={kitStyles.wrap}>
-        {PG_FILTERS.map(([k, l]) => <Chip key={k} label={k === 'all' ? `${l} (${all.length})` : l} on={flt === k} onPress={() => setFlt(k)} />)}
-      </View>
-      {!pages.data && pages.loading ? <Skeleton rows={4} height={70} /> : null}
+      <GlassSurface style={s.search}>
+        <NativeIcon sf="magnifyingglass" fallback="search" size={16} color={t.muted} />
+        <TextInput
+          style={{ flex: 1, color: t.text, fontSize: 15, paddingVertical: 10 }}
+          value={q}
+          onChangeText={setQ}
+          placeholder="Buscar páginas e mini-apps…"
+          placeholderTextColor={t.muted}
+          returnKeyType="search"
+          autoCorrect={false}
+          accessibilityLabel="Buscar páginas e mini-apps"
+        />
+        {q ? <IconBtn icon="close-circle" sf="xmark.circle.fill" size={17} color={t.muted} label="Limpar busca" onPress={() => setQ('')} /> : null}
+      </GlassSurface>
+      <SegmentedControl value={flt} onChange={setFlt} options={filterOptions} />
+      {!pages.data && pages.loading ? <Skeleton rows={4} height={76} /> : null}
     </View>
   );
 
@@ -153,17 +179,17 @@ function Inner() {
   ) : undefined;
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
       <FlatList
         data={list}
         keyExtractor={(p) => p.id}
         renderItem={renderItem}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
-        contentContainerStyle={{ padding: 14, gap: 8, paddingBottom: 60 }}
+        contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 64 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        refreshControl={<RefreshControl refreshing={pages.refreshing} onRefresh={() => { pages.refresh(); setRev((n) => n + 1); }} tintColor={theme.accent} />}
+        refreshControl={<RefreshControl refreshing={pages.refreshing} onRefresh={() => { pages.refresh(); setRev((n) => n + 1); }} tintColor={t.accent} colors={[t.accent]} />}
       />
 
       {/* Criar: página em branco, Mini-App ou modelo */}
@@ -177,7 +203,7 @@ function Inner() {
       <Sheet visible={Boolean(menuPage)} title={menuPage?.title} onClose={() => setMenuId('')}>
         {menuPage ? (
           <>
-            <Text style={kitStyles.muted}>{metaOf(menuPage, true)}</Text>
+            <Text style={ops.muted}>{metaOf(menuPage, true)}</Text>
             <MenuRow icon="eye-outline" label="Abrir prévia" onPress={() => { setMenuId(''); setTimeout(() => setOpenId(menuPage.id), 250); }} />
             {actions(menuPage, () => setMenuId(''))}
           </>
@@ -188,17 +214,17 @@ function Inner() {
       <Sheet visible={Boolean(openPage) && !fullId} full title={openPage?.title} onClose={() => setOpenId('')}
         right={openPage ? (
           <View style={kitStyles.row}>
-            <IconBtn icon="refresh" label="Recarregar prévia" onPress={() => setRev((n) => n + 1)} />
-            <IconBtn icon="expand-outline" label="Tela cheia" onPress={() => setFullId(openPage.id)} />
+            <IconBtn icon="refresh" sf="arrow.clockwise" label="Recarregar prévia" onPress={() => setRev((n) => n + 1)} />
+            <IconBtn icon="expand-outline" sf="arrow.up.left.and.arrow.down.right" label="Tela cheia" onPress={() => setFullId(openPage.id)} />
           </View>
         ) : null}>
         {openPage ? (
           <>
-            <Text style={kitStyles.muted}>{metaOf(openPage, true)}</Text>
-            <Text style={[kitStyles.muted, { fontFamily: mono }]} numberOfLines={1}>/p/{openPage.id} · {Math.max(1, Math.round((openPage.size || 0) / 1024))} KB</Text>
-            {openPage.description ? <Text style={{ color: theme.text, fontSize: 14 }}>{openPage.description}</Text> : null}
+            <Text style={ops.muted}>{metaOf(openPage, true)}</Text>
+            <Text style={[ops.muted, { fontFamily: mono }]} numberOfLines={1}>/p/{openPage.id} · {Math.max(1, Math.round((openPage.size || 0) / 1024))} KB</Text>
+            {openPage.description ? <Text style={{ color: t.text, fontSize: 14, lineHeight: 20 }}>{openPage.description}</Text> : null}
             <View style={[kitStyles.row, { marginTop: 2 }]}>
-              <View style={s.liveDot} /><Text style={{ color: theme.ok, fontSize: 12, fontWeight: '700' }}>Prévia ao vivo</Text>
+              <View style={[base.liveDot, { backgroundColor: t.ok }]} /><Text style={{ color: t.ok, fontSize: 12, fontWeight: '700' }}>Prévia ao vivo</Text>
             </View>
             <PagePreview page={openPage} rev={rev} onData={reload} style={{ height: 440, flex: 0 }} />
             {actions(openPage, () => setOpenId(''))}
@@ -219,27 +245,47 @@ function Inner() {
 
 // Tela cheia da prévia (equivalente a "abrir em nova aba" do web, mas com sessão e PageData).
 function FullPreview({ page, rev, onReload, onData, onClose, onCopy }: { page: PageItem | null; rev: number; onReload: () => void; onData: () => void; onClose: () => void; onCopy?: () => void }) {
+  const t = useTheme();
+  const s = useMemo(() => makeStyles(t), [t]);
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={Boolean(page)} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen" statusBarTranslucent>
-      <View style={{ flex: 1, backgroundColor: theme.bg, paddingTop: insets.top }}>
-        <View style={s.fullHead}>
-          <IconBtn icon="close" label="Fechar" onPress={onClose} />
-          <Text style={{ color: theme.text, fontSize: 16, fontWeight: '800', flex: 1 }} numberOfLines={1}>{page?.title}</Text>
-          {onCopy ? <IconBtn icon="link-outline" label="Copiar link público" onPress={onCopy} /> : null}
-          <IconBtn icon="refresh" label="Recarregar prévia" onPress={onReload} />
+      <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }}>
+        <View style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
+          <GlassSurface style={s.fullHead}>
+            <IconBtn icon="close" sf="xmark" label="Fechar" onPress={onClose} />
+            <Text style={{ color: t.text, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>{page?.title}</Text>
+            {onCopy ? <IconBtn icon="link-outline" sf="link" label="Copiar link público" onPress={onCopy} /> : null}
+            <IconBtn icon="refresh" sf="arrow.clockwise" label="Recarregar prévia" onPress={onReload} />
+          </GlassSurface>
         </View>
-        {page ? <PagePreview page={page} rev={rev} onData={onData} style={{ borderRadius: 0, marginBottom: insets.bottom }} /> : null}
+        {page ? <PagePreview page={page} rev={rev} onData={onData} style={{ borderRadius: 0, borderWidth: 0, marginBottom: insets.bottom }} /> : null}
       </View>
     </Modal>
   );
 }
 
-const s = StyleSheet.create({
-  card: { padding: 12, borderRadius: 16, backgroundColor: theme.card, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  ic: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  title: { color: theme.text, fontSize: 15, fontWeight: '700', flexShrink: 1 },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: theme.card, borderRadius: 12, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.ok },
-  fullHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border, backgroundColor: theme.card },
+const base = StyleSheet.create({
+  ic: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  liveDot: { width: 7, height: 7, borderRadius: 4 },
 });
+
+const makeStyles = (t: ThemeColors) =>
+  StyleSheet.create({
+    title: { color: t.text, fontSize: 15.5, fontWeight: '600', letterSpacing: -0.15, flexShrink: 1 },
+    search: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      borderRadius: 999,
+      paddingHorizontal: 14,
+    },
+    fullHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+      borderRadius: 999,
+    },
+  });

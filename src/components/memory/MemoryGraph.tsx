@@ -2,12 +2,13 @@
 // O original (MemoryGraph.jsx) já era SVG puro com layout de força em JS — portado 1:1 (lib/memory/graph.ts),
 // sem WebView. Arrastar = mover, pinça = zoom, toque no nó = detalhes (+ abrir a memória).
 import React, { useMemo, useRef, useState } from 'react';
-import { PanResponder, Pressable, Text, View } from 'react-native';
+import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, G, Line, Text as SvgText } from 'react-native-svg';
-import { Ionicons } from '@expo/vector-icons';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
+import { Card } from '@/components/ui';
 import { Md } from '@/components/chat/Md';
-import { Chip, ErrorLine, IconBtn, SmallBtn, kitStyles } from '@/components/ops/kit';
+import { Chip, ErrorLine, IconBtn, SmallBtn, kitStyles, useOpsStyles } from '@/components/ops/kit';
 import { GH, GKey, GROUPS, GW, labelOf, layoutGraph } from '@/lib/memory/graph';
 
 const EMPTY: any[] = [];
@@ -18,6 +19,8 @@ export default function MemoryGraph({ data, onOpen, onGesture }: {
   onOpen: (file: string) => void;
   onGesture?: (active: boolean) => void; // trava a rolagem do ScrollView pai durante arrastar/pinça
 }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const items: any[] = Array.isArray(data.data?.items) ? data.data.items : EMPTY;
   const { nodes, E } = useMemo(() => layoutGraph(items), [items]);
   const [sel, setSel] = useState<string | null>(null);
@@ -29,7 +32,7 @@ export default function MemoryGraph({ data, onOpen, onGesture }: {
 
   const viewRef = useRef(view); viewRef.current = view;
   const g = useRef<{ x: number; y: number; k: number; d0: number } | null>(null);
-  const dist = (t: any[]) => Math.hypot(t[0].pageX - t[1].pageX, t[0].pageY - t[1].pageY);
+  const dist = (touches: any[]) => Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
     onMoveShouldSetPanResponderCapture: (e, gs) => e.nativeEvent.touches.length >= 2 || Math.abs(gs.dx) > 5 || Math.abs(gs.dy) > 5,
@@ -37,17 +40,17 @@ export default function MemoryGraph({ data, onOpen, onGesture }: {
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: (e) => {
       const v = viewRef.current;
-      const t = e.nativeEvent.touches;
-      g.current = { x: v.x, y: v.y, k: v.k, d0: t.length >= 2 ? dist(t as any) : 0 };
+      const touches = e.nativeEvent.touches;
+      g.current = { x: v.x, y: v.y, k: v.k, d0: touches.length >= 2 ? dist(touches as any) : 0 };
       onGesture?.(true);
     },
     onPanResponderMove: (e, gs) => {
       const st = g.current;
       if (!st) return;
-      const t = e.nativeEvent.touches;
-      if (t.length >= 2) {
-        if (!st.d0) { st.d0 = dist(t as any); st.k = viewRef.current.k; st.x = viewRef.current.x; st.y = viewRef.current.y; return; }
-        const k = clampK(st.k * (dist(t as any) / st.d0));
+      const touches = e.nativeEvent.touches;
+      if (touches.length >= 2) {
+        if (!st.d0) { st.d0 = dist(touches as any); st.k = viewRef.current.k; st.x = viewRef.current.x; st.y = viewRef.current.y; return; }
+        const k = clampK(st.k * (dist(touches as any) / st.d0));
         setView({ k, x: st.x * (k / st.k), y: st.y * (k / st.k) });
       } else if (!st.d0) {
         setView((v) => ({ ...v, x: st.x + gs.dx, y: st.y + gs.dy }));
@@ -73,80 +76,186 @@ export default function MemoryGraph({ data, onOpen, onGesture }: {
   }, [E, nodes, sel]);
 
   return (
-    <View style={{ gap: 10 }}>
+    <View style={{ gap: 12 }}>
       <ErrorLine error={data.error} onRetry={() => data.reload()} />
       <View style={kitStyles.wrap}>
         {(Object.keys(GROUPS) as GKey[]).map((k) => (
-          <Pressable key={k} onPress={() => setHide((x) => ({ ...x, [k]: !x[k] }))}
-            style={[kitStyles.row, { gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: theme.cardAlt, opacity: hide[k] ? 0.4 : 1 }]}>
-            <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: GROUPS[k].color }} />
-            <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: '600' }}>{GROUPS[k].label} ({nodes.filter((n) => n.g === k).length})</Text>
+          <Pressable
+            key={k}
+            onPress={() => {
+              haptic.selection();
+              setHide((x) => ({ ...x, [k]: !x[k] }));
+            }}
+            style={({ pressed }) => [
+              s.legendPill,
+              {
+                backgroundColor: t.card,
+                borderColor: t.border,
+                opacity: hide[k] ? 0.42 : pressed ? 0.72 : 1,
+              },
+            ]}
+          >
+            <View style={[s.dot, { backgroundColor: GROUPS[k].color }]} />
+            <Text style={{ color: t.text, fontSize: 12.5, fontWeight: '600' }}>
+              {GROUPS[k].label} ({nodes.filter((n) => n.g === k).length})
+            </Text>
           </Pressable>
         ))}
       </View>
-      <View style={kitStyles.row}>
-        <View style={{ flex: 1 }} />
-        <IconBtn icon="remove" label="Reduzir" onPress={() => zoom(0.8)} bg={theme.cardAlt} />
-        <IconBtn icon="add" label="Ampliar" onPress={() => zoom(1.25)} bg={theme.cardAlt} />
-        <IconBtn icon="scan-outline" label="Centralizar" onPress={() => setView({ x: 0, y: 0, k: 1 })} bg={theme.cardAlt} />
+
+      <View style={{ position: 'relative' }}>
+        <View
+          onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))}
+          {...pan.panHandlers}
+          style={[
+            s.canvas,
+            {
+              height: h || 360,
+              borderRadius: t.radius,
+              backgroundColor: t.card,
+              borderColor: t.border,
+            },
+          ]}
+          accessibilityLabel="Grafo de memória"
+        >
+          {w ? (
+            <Svg width={w} height={h}>
+              {E.map(([a, b], i) => {
+                const A = nodes[a], B = nodes[b];
+                if (!A || !B || hide[A.g] || hide[B.g]) return null;
+                const hot = Boolean(sel) && (A.id === sel || B.id === sel);
+                return (
+                  <Line
+                    key={i}
+                    x1={sx(A.x)}
+                    y1={sy(A.y)}
+                    x2={sx(B.x)}
+                    y2={sy(B.y)}
+                    stroke={hot ? t.accent : t.sep}
+                    strokeWidth={hot ? 2 : 1}
+                    strokeOpacity={sel && !hot ? 0.35 : 0.85}
+                  />
+                );
+              })}
+              {nodes.map((n) => {
+                if (hide[n.g]) return null;
+                const name = labelOf(n.item);
+                const r = (5 + Math.min(8, n.deg * 1.6)) * rScale;
+                const isSel = n.id === sel, nb = neigh.has(n.id), dim = Boolean(sel) && !isSel && !nb;
+                const cx = sx(n.x), cy = sy(n.y);
+                return (
+                  <G
+                    key={n.id}
+                    onPress={() => {
+                      haptic.selection();
+                      setSel(n.id);
+                    }}
+                    opacity={dim ? 0.35 : 1}
+                  >
+                    <Circle cx={cx} cy={cy} r={Math.max(16, r + 6)} fill="transparent" />
+                    <Circle
+                      cx={cx}
+                      cy={cy}
+                      r={r}
+                      fill={GROUPS[n.g].color}
+                      stroke={isSel ? t.text : 'none'}
+                      strokeWidth={isSel ? 2 : 0}
+                    />
+                    {view.k >= 0.8 || isSel || nb ? (
+                      <SvgText
+                        x={cx}
+                        y={cy - r - 4}
+                        fontSize={isSel ? 12 : 10.5}
+                        fontWeight={isSel ? 'bold' : 'normal'}
+                        fill={t.text}
+                        textAnchor="middle"
+                      >
+                        {name.length > 22 ? name.slice(0, 21) + '…' : name}
+                      </SvgText>
+                    ) : null}
+                  </G>
+                );
+              })}
+            </Svg>
+          ) : null}
+          {!items.length && !data.error ? (
+            <Text style={[ops.muted, { position: 'absolute', top: 16, left: 16 }]}>Carregando memórias…</Text>
+          ) : null}
+        </View>
+
+        <GlassSurface isInteractive style={s.floatingControls}>
+          <IconBtn icon="remove" sf="minus" label="Reduzir" onPress={() => zoom(0.8)} size={18} />
+          <IconBtn icon="add" sf="plus" label="Ampliar" onPress={() => zoom(1.25)} size={18} />
+          <IconBtn icon="scan-outline" sf="viewfinder" label="Centralizar" onPress={() => setView({ x: 0, y: 0, k: 1 })} size={18} />
+        </GlassSurface>
       </View>
-      <View onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))} {...pan.panHandlers}
-        style={{ height: h || 360, borderRadius: 16, overflow: 'hidden', backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border }}
-        accessibilityLabel="Grafo de memória">
-        {w ? (
-          <Svg width={w} height={h}>
-            {E.map(([a, b], i) => {
-              const A = nodes[a], B = nodes[b];
-              if (!A || !B || hide[A.g] || hide[B.g]) return null;
-              const hot = Boolean(sel) && (A.id === sel || B.id === sel);
-              return <Line key={i} x1={sx(A.x)} y1={sy(A.y)} x2={sx(B.x)} y2={sy(B.y)} stroke={hot ? theme.accent : theme.border} strokeWidth={hot ? 2 : 1} strokeOpacity={sel && !hot ? 0.35 : 0.9} />;
-            })}
-            {nodes.map((n) => {
-              if (hide[n.g]) return null;
-              const name = labelOf(n.item);
-              const r = (5 + Math.min(8, n.deg * 1.6)) * rScale;
-              const isSel = n.id === sel, nb = neigh.has(n.id), dim = Boolean(sel) && !isSel && !nb;
-              const cx = sx(n.x), cy = sy(n.y);
-              return (
-                <G key={n.id} onPress={() => setSel(n.id)} opacity={dim ? 0.35 : 1}>
-                  <Circle cx={cx} cy={cy} r={Math.max(16, r + 6)} fill="transparent" />
-                  <Circle cx={cx} cy={cy} r={r} fill={GROUPS[n.g].color} stroke={isSel ? '#fff' : 'none'} strokeWidth={isSel ? 2 : 0} />
-                  {view.k >= 0.8 || isSel || nb ? (
-                    <SvgText x={cx} y={cy - r - 4} fontSize={isSel ? 12 : 10.5} fontWeight={isSel ? 'bold' : 'normal'} fill={theme.text} textAnchor="middle">
-                      {name.length > 22 ? name.slice(0, 21) + '…' : name}
-                    </SvgText>
-                  ) : null}
-                </G>
-              );
-            })}
-          </Svg>
-        ) : null}
-        {!items.length && !data.error ? <Text style={[kitStyles.muted, { position: 'absolute', top: 16, left: 16 }]}>Carregando memórias…</Text> : null}
-      </View>
+
       {node ? (
-        <View style={[kitStyles.card, { gap: 8 }]}>
+        <Card style={{ gap: 10 }}>
           <View style={kitStyles.row}>
-            <Text style={{ color: theme.text, fontWeight: '800', fontSize: 16, flex: 1 }} numberOfLines={2}>{labelOf(node.item)}</Text>
+            <Text style={{ color: t.text, fontWeight: '700', fontSize: 16, flex: 1, letterSpacing: -0.2 }} numberOfLines={2}>
+              {labelOf(node.item)}
+            </Text>
             <View style={[kitStyles.row, { gap: 5 }]}>
-              <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: GROUPS[node.g].color }} />
-              <Text style={kitStyles.muted}>{GROUPS[node.g].label}</Text>
+              <View style={[s.dot, { backgroundColor: GROUPS[node.g].color }]} />
+              <Text style={ops.muted}>{GROUPS[node.g].label}</Text>
             </View>
-            <IconBtn icon="close" label="Fechar" onPress={() => setSel(null)} />
+            <IconBtn icon="close" sf="xmark" label="Fechar" onPress={() => setSel(null)} size={16} />
           </View>
-          {node.item?.description ? <Text style={kitStyles.muted}>{node.item.description}</Text> : null}
+          {node.item?.description ? <Text style={ops.muted}>{node.item.description}</Text> : null}
           {neigh.size > 0 ? (
             <View style={kitStyles.wrap}>
-              {[...neigh].map((id) => { const nb = nodes.find((n) => n.id === id); return nb ? <Chip key={id} label={labelOf(nb.item)} onPress={() => setSel(id)} /> : null; })}
+              {[...neigh].map((id) => {
+                const nb = nodes.find((n) => n.id === id);
+                return nb ? <Chip key={id} label={labelOf(nb.item)} onPress={() => setSel(id)} /> : null;
+              })}
             </View>
           ) : null}
-          {node.item?.file ? <SmallBtn icon="open-outline" label="Abrir memória" onPress={() => onOpen(String(node.item.file))} /> : null}
+          {node.item?.file ? (
+            <SmallBtn icon="open-outline" sf="arrow.up.right.square" label="Abrir memória" onPress={() => onOpen(String(node.item.file))} />
+          ) : null}
           <Md text={node.item?.body || ''} />
-        </View>
+        </Card>
       ) : null}
+
       <View style={[kitStyles.row, { alignItems: 'flex-start' }]}>
-        <Ionicons name="information-circle-outline" size={14} color={theme.muted} />
-        <Text style={[kitStyles.muted, { flex: 1 }]}>{nodes.length} memórias · {E.length} ligações. Toque num nó para ver o conteúdo; arraste para mover e use pinça (ou +/−) para ampliar.</Text>
+        <NativeIcon sf="info.circle" fallback="information-circle-outline" size={14} color={t.muted} style={{ marginTop: 2 }} />
+        <Text style={[ops.muted, { flex: 1 }]}>
+          {nodes.length} memórias · {E.length} ligações. Toque num nó para ver o conteúdo; arraste para mover e use pinça (ou +/−) para ampliar.
+        </Text>
       </View>
     </View>
   );
 }
+
+const s = StyleSheet.create({
+  legendPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  dot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
+  canvas: {
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  floatingControls: {
+    position: 'absolute',
+    right: 10,
+    bottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+});

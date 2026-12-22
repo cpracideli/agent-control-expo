@@ -1,16 +1,17 @@
 // Folhas da tela de Páginas: formulário (criar/editar), histórico de versões e dados persistentes do Mini-App.
 import React, { useEffect, useState } from 'react';
 import { Switch, Text, TextInput, View } from 'react-native';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { Card } from '@/components/ui';
 import { pagesApi, type PageItem } from '@/lib/dashboards/api';
 import { SAMPLE_HTML } from '@/lib/dashboards/templates';
 import { dateTime, useAction, useLoad } from '@/lib/ops/util';
-import { Badge, ErrorLine, Label, Sheet, Skeleton, SmallBtn, kitStyles, mono, useToast } from '@/components/ops/kit';
+import { Badge, ErrorLine, Label, Sheet, Skeleton, SmallBtn, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import BotPicker from '@/components/bots/BotPicker';
 
-const codeInput = [kitStyles.input, { fontFamily: mono, fontSize: 12.5, minHeight: 260, textAlignVertical: 'top' as const }];
-
 export function PageForm({ initial, bots, onClose, onSaved }: { initial: Partial<PageItem>; bots: any[]; onClose: () => void; onSaved: (r: any) => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const editing = Boolean(initial?.id);
   const full = useLoad(editing ? () => pagesApi.get(initial.id!) : null, [initial?.id]);
@@ -23,6 +24,7 @@ export function PageForm({ initial, bots, onClose, onSaved }: { initial: Partial
   });
   const [busy, run] = useAction(toast);
   const htmlVal = f.html ?? full.data?.html ?? '';
+  const codeInput = [ops.input, { fontFamily: mono, fontSize: 12.5, minHeight: 260, textAlignVertical: 'top' as const }];
 
   const submit = async () => {
     if (!f.title.trim()) return toast('Informe o título', 'err');
@@ -39,16 +41,16 @@ export function PageForm({ initial, bots, onClose, onSaved }: { initial: Partial
       right={<SmallBtn variant="primary" label="Salvar" busy={busy === 'save'} disabled={editing && full.loading} onPress={submit} />}>
       <ErrorLine error={full.error} onRetry={() => full.reload()} />
       <Label>Título</Label>
-      <TextInput style={kitStyles.input} value={f.title} onChangeText={(title) => setF((c) => ({ ...c, title }))} placeholder="Painel de custos semanais"
-        placeholderTextColor={theme.muted} maxLength={120} autoFocus={!editing} />
+      <TextInput style={ops.input} value={f.title} onChangeText={(title) => setF((c) => ({ ...c, title }))} placeholder="Painel de custos semanais"
+        placeholderTextColor={t.muted} maxLength={120} autoFocus={!editing} />
       <Label>Bot</Label>
       <BotPicker bots={bots} value={f.bot} onChange={(bot) => setF((c) => ({ ...c, bot }))} label="Bot" />
       <Label>Descrição</Label>
-      <TextInput style={kitStyles.input} value={f.description} onChangeText={(description) => setF((c) => ({ ...c, description }))}
-        placeholder="Atualizado todo dia pela rotina das 8h" placeholderTextColor={theme.muted} maxLength={300} />
+      <TextInput style={ops.input} value={f.description} onChangeText={(description) => setF((c) => ({ ...c, description }))}
+        placeholder="Atualizado todo dia pela rotina das 8h" placeholderTextColor={t.muted} maxLength={300} />
       <View style={[kitStyles.row, { marginTop: 4 }]}>
-        <Switch value={f.public} onValueChange={(v) => setF((c) => ({ ...c, public: v }))} />
-        <Text style={{ color: theme.text, flex: 1, fontSize: 13.5 }}><Text style={{ fontWeight: '800' }}>Link público</Text> — Gera uma URL com token que pode ser aberta sem login</Text>
+        <Switch value={f.public} onValueChange={(v) => setF((c) => ({ ...c, public: v }))} trackColor={{ false: t.sunken, true: t.ok }} />
+        <Text style={{ color: t.text, flex: 1, fontSize: 13.5, lineHeight: 19 }}><Text style={{ fontWeight: '700' }}>Link público</Text> — Gera uma URL com token que pode ser aberta sem login</Text>
       </View>
       <Label>Código HTML</Label>
       {editing && full.loading && f.html === null ? <Skeleton rows={1} height={260} /> : (
@@ -57,13 +59,15 @@ export function PageForm({ initial, bots, onClose, onSaved }: { initial: Partial
       )}
       <View style={[kitStyles.row, { justifyContent: 'flex-end', marginTop: 4 }]}>
         <SmallBtn label="Cancelar" onPress={onClose} />
-        <SmallBtn variant="primary" icon="save-outline" label="Salvar" busy={busy === 'save'} disabled={editing && full.loading} onPress={submit} />
+        <SmallBtn variant="primary" icon="save-outline" sf="square.and.arrow.down" label="Salvar" busy={busy === 'save'} disabled={editing && full.loading} onPress={submit} />
       </View>
     </Sheet>
   );
 }
 
 export function PageHistorySheet({ page, onClose, onRestored }: { page: PageItem; onClose: () => void; onRestored: () => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const full = useLoad(() => pagesApi.get(page.id), [page.id]);
   const [busy, run] = useAction(toast);
@@ -72,30 +76,32 @@ export function PageHistorySheet({ page, onClose, onRestored }: { page: PageItem
     <Sheet visible full title={'Versões de ' + page.title} onClose={onClose}>
       <ErrorLine error={full.error} onRetry={() => full.reload()} />
       {full.loading && !list.length ? <Skeleton rows={3} height={90} /> : null}
-      {!full.loading && !list.length ? <Text style={kitStyles.muted}>Nenhuma versão anterior.</Text> : null}
+      {!full.loading && !list.length ? <Text style={ops.muted}>Nenhuma versão anterior.</Text> : null}
       {list.map((h) => (
-        <View key={h.at} style={kitStyles.card}>
+        <Card key={h.at}>
           <View style={kitStyles.wrap}>
-            <Text style={{ color: theme.text, fontWeight: '800' }}>{dateTime(h.at)}</Text>
+            <Text style={{ color: t.text, fontWeight: '700', fontSize: 14.5 }}>{dateTime(h.at)}</Text>
             {h.title ? <Badge>{h.title}</Badge> : null}
             <View style={{ flex: 1 }} />
-            <SmallBtn icon="arrow-undo-outline" label="Restaurar" busy={busy === h.at} onPress={async () => {
+            <SmallBtn icon="arrow-undo-outline" sf="arrow.uturn.backward" label="Restaurar" busy={busy === h.at} onPress={async () => {
               const r = await run(h.at, () => pagesApi.restore(page.id, h.at), 'Versão restaurada');
               if (r) { onRestored(); onClose(); }
             }} />
           </View>
-          <Text style={[kitStyles.pre, { maxHeight: 160 }]} numberOfLines={10}>{(h.html || '').slice(0, 600)}</Text>
-        </View>
+          <Text style={[ops.pre, { maxHeight: 160 }]} numberOfLines={10}>{(h.html || '').slice(0, 600)}</Text>
+        </Card>
       ))}
     </Sheet>
   );
 }
 
 export function PageDataSheet({ page, onClose, onSaved }: { page: PageItem; onClose: () => void; onSaved?: () => void }) {
+  const ops = useOpsStyles();
   const toast = useToast();
   const ld = useLoad(() => pagesApi.data(page.id), [page.id]);
   const [raw, setRaw] = useState('');
   const [busy, run] = useAction(toast);
+  const codeInput = [ops.input, { fontFamily: mono, fontSize: 12.5, minHeight: 240, textAlignVertical: 'top' as const }];
   useEffect(() => {
     if (ld.data !== undefined && ld.data !== null) setRaw(JSON.stringify(ld.data, null, 2));
   }, [ld.data]);
@@ -108,16 +114,16 @@ export function PageDataSheet({ page, onClose, onSaved }: { page: PageItem; onCl
   return (
     <Sheet visible full title={'Dados persistentes — ' + page.title} onClose={onClose}
       right={<SmallBtn variant="primary" label="Salvar" busy={busy === 'save'} disabled={ld.loading} onPress={save} />}>
-      <Text style={kitStyles.muted}>
+      <Text style={ops.muted}>
         Estado JSON salvo no SQLite e acessível via <Text style={{ fontFamily: mono }}>window.PageData</Text> dentro da página (e em <Text style={{ fontFamily: mono }}>/p/{page.id}/TOKEN/data</Text> se pública).
       </Text>
       <ErrorLine error={ld.error} onRetry={() => ld.reload()} />
       {ld.loading ? <Skeleton rows={1} height={240} /> : (
-        <TextInput style={[codeInput, { minHeight: 240 }]} multiline value={raw} onChangeText={setRaw} autoCapitalize="none" autoCorrect={false} spellCheck={false} scrollEnabled={false} />
+        <TextInput style={codeInput} multiline value={raw} onChangeText={setRaw} autoCapitalize="none" autoCorrect={false} spellCheck={false} scrollEnabled={false} />
       )}
       <View style={[kitStyles.row, { justifyContent: 'flex-end' }]}>
         <SmallBtn label="Cancelar" onPress={onClose} />
-        <SmallBtn variant="primary" icon="save-outline" label="Salvar JSON" busy={busy === 'save'} disabled={ld.loading} onPress={save} />
+        <SmallBtn variant="primary" icon="save-outline" sf="square.and.arrow.down" label="Salvar JSON" busy={busy === 'save'} disabled={ld.loading} onPress={save} />
       </View>
     </Sheet>
   );

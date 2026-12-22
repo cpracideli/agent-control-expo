@@ -1,16 +1,21 @@
 // Aba Memória interna: arquivos do Claude Code (MEMORY.md + um .md por fato) — listar, filtrar por área, ler, editar, criar e apagar.
 import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
-import { theme } from '@/constants/theme';
-import { Badge, Chip, ErrorLine, SmallBtn, confirmAsk, kitStyles, useToast } from '@/components/ops/kit';
+import { useTheme } from '@/constants/theme';
+import { NativeIcon, haptic } from '@/components/glass';
+import { SectionHeader } from '@/components/ui';
+import { Badge, Chip, ErrorLine, SmallBtn, confirmAsk, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
 import { ago } from '@/lib/ops/util';
 import { LOCAL_AREAS, LOCAL_SOURCE, SuggestItem, memApi } from '@/lib/memory/api';
-import { Code, Editor, SearchBox, SuggestSheet, Viewer, s } from './parts';
+import { Code, Editor, SearchBox, SuggestSheet, Viewer, useMemoryPartStyles } from './parts';
 
 export default function LocalMemory({ data, link, onLinkDone }: {
   data: { data: any; error: string; refreshing: boolean; reload: () => any; refresh: () => any };
   link: { file?: string } | null; onLinkDone: () => void;
 }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
+  const s = useMemoryPartStyles();
   const toast = useToast();
   const [q, setQ] = useState('');
   const [area, setArea] = useState('');
@@ -54,6 +59,7 @@ export default function LocalMemory({ data, link, onLinkDone }: {
       </View>
       <SearchBox value={q} onChange={setQ} />
       <ErrorLine error={data.error} onRetry={() => data.reload()} />
+      {items.length > 0 ? <SectionHeader first title={`Arquivos (${items.length})`} /> : null}
     </View>
   );
 
@@ -64,39 +70,58 @@ export default function LocalMemory({ data, link, onLinkDone }: {
         keyExtractor={(x) => x.file}
         ListHeaderComponent={header}
         renderItem={({ item: x }) => (
-          <Pressable onPress={() => setOpen(x)} style={({ pressed }) => [s.row, pressed && { opacity: 0.7 }]}>
-            <View style={{ flex: 1, gap: 2 }}>
+          <Pressable
+            onPress={() => {
+              haptic.selection();
+              setOpen(x);
+            }}
+            style={({ pressed }) => [s.row, pressed && { opacity: 0.72 }]}
+          >
+            <View style={{ flex: 1, gap: 3 }}>
               <Text style={s.title} numberOfLines={1}>{x.name}</Text>
-              {x.description ? <Text style={{ color: theme.muted, fontSize: 13 }} numberOfLines={2}>{x.description}</Text> : null}
-              <Text style={kitStyles.muted} numberOfLines={1}>
+              {x.description ? <Text style={{ color: t.muted, fontSize: 13, lineHeight: 18 }} numberOfLines={2}>{x.description}</Text> : null}
+              <Text style={ops.muted} numberOfLines={1}>
                 {x.file} · há {ago(x.updated_at)}
-                {!x.indexed ? <Text style={{ color: theme.danger }}> · fora do MEMORY.md</Text> : null}
+                {!x.indexed ? <Text style={{ color: t.danger }}> · fora do MEMORY.md</Text> : null}
               </Text>
             </View>
             <View style={{ gap: 4, alignItems: 'flex-end' }}>
               {x.area ? <Badge kind="ok">{x.area}</Badge> : null}
               {x.type ? <Badge>{x.type}</Badge> : null}
             </View>
+            <NativeIcon sf="chevron.right" fallback="chevron-forward" size={13} color={t.muted} weight="semibold" />
           </Pressable>
         )}
-        ListEmptyComponent={data.data ? <Text style={[kitStyles.muted, { textAlign: 'center', marginTop: 20 }]}>Nada por aqui.</Text> : undefined}
-        contentContainerStyle={{ padding: 14, gap: 8, paddingBottom: 60 }}
-        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        ListEmptyComponent={data.data ? <Text style={[ops.muted, { textAlign: 'center', marginTop: 20 }]}>Nada por aqui.</Text> : undefined}
+        contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 60 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         initialNumToRender={20}
-        refreshControl={<RefreshControl refreshing={data.refreshing} onRefresh={() => data.refresh()} tintColor={theme.accent} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={data.refreshing}
+            onRefresh={() => data.refresh()}
+            tintColor={t.accent}
+            colors={[t.accent]}
+          />
+        }
       />
-      <Viewer visible={Boolean(open) && !editing && !suggesting} title={open?.name || ''} body={open ? open.body || '' : null}
+      <Viewer
+        visible={Boolean(open) && !editing && !suggesting}
+        title={open?.name || ''}
+        body={open ? open.body || '' : null}
         meta={open ? (
           <>
             <Code>{open.file}</Code>
             {open.type ? <View style={kitStyles.wrap}><Badge>{open.type}</Badge>{open.area ? <Badge kind="ok">{open.area}</Badge> : null}</View> : null}
-            {open.description ? <Text style={kitStyles.muted}>{open.description}</Text> : null}
+            {open.description ? <Text style={ops.muted}>{open.description}</Text> : null}
           </>
         ) : undefined}
         onSuggest={open ? () => setSuggesting({ source: LOCAL_SOURCE, label: open.name, ref: open.file, content: open.raw || '' }) : undefined}
         onEdit={open ? () => setEditing({ exists: true, file: open.file, raw: open.raw || '' }) : undefined}
         onDelete={open ? () => del(open) : undefined}
-        onClose={() => setOpen(null)} />
+        onClose={() => setOpen(null)}
+      />
       {editing ? <Editor local initial={editing} onSave={save} onClose={() => setEditing(null)} /> : null}
       {suggesting ? <SuggestSheet item={suggesting} onClose={() => setSuggesting(null)} /> : null}
     </>

@@ -1,15 +1,27 @@
-// Chat — porte nativo de agent-control-panel/src/pages/Chat.jsx.
+// Chat — porte nativo Liquid Glass iOS 26 de agent-control-panel/src/pages/Chat.jsx.
 // Conversas web da ponte com streaming ao vivo (SSE via expo/fetch), markdown, ferramentas/delegações, cartões de
 // pergunta/aprovação, anexos (galeria/câmera/arquivos), nota de voz, respostas faladas, seleção de bot/modelo/esforço,
 // /auto, @menções e /skills, fork, correção de comportamento, captura (ticket/memória/rascunho), tarefas paralelas,
 // checkpoints, projetos, sessões WhatsApp/Telegram vinculadas e limites de provedor.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import {
+  ActivityIndicator,
+  AppState,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
+import { GlassPill } from '@/components/ui';
 import { chatApi, eventsUrl, type Bot, type Chat, type Message } from '@/lib/chat/bridge';
 import { openSSE } from '@/lib/chat/sse';
 import { readUriBase64, speak, stopAudio } from '@/lib/chat/media';
@@ -18,10 +30,20 @@ import { getProviderLimitStatus, isBridgeControlCommand } from '@/lib/chat/provi
 import { Composer, type ComposerHandle, type PendingFile, type VoiceClip } from '@/components/chat/Composer';
 import { LiveRun, MessageItem, type Live, type MenuItem, type MsgActions } from '@/components/chat/MessageItem';
 import { BotAvatar } from '@/components/chat/parts';
-import { Badge, IconBtn, ToastHost, confirmAsk, haptic, useToast } from '@/components/chat/kit';
+import { Badge, IconBtn, ToastHost, confirmAsk, useToast } from '@/components/chat/kit';
 import {
-  ActionMenu, CaptureSheet, ChatListSheet, LimitSheet, ModelPickerSheet, MoveProjectSheet, ParallelTaskSheet, SelectTextSheet,
-  TextPromptSheet, UndoSheet, autoModeStatus, modelLabel,
+  ActionMenu,
+  CaptureSheet,
+  ChatListSheet,
+  LimitSheet,
+  ModelPickerSheet,
+  MoveProjectSheet,
+  ParallelTaskSheet,
+  SelectTextSheet,
+  TextPromptSheet,
+  UndoSheet,
+  autoModeStatus,
+  modelLabel,
 } from '@/components/chat/sheets';
 
 const LAST_CHAT_KEY = 'acp_last_chat';
@@ -34,16 +56,26 @@ function usePoll<T>(fn: (() => Promise<T>) | null, deps: unknown[], interval = 0
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const fnRef = useRef(fn); fnRef.current = fn;
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
   const reload = useCallback(async () => {
     if (!fnRef.current) return;
     setLoading(true);
-    try { setData(await fnRef.current()); setError(''); } catch (e: any) { setError(e.message || 'Erro'); } finally { setLoading(false); }
+    try {
+      setData(await fnRef.current());
+      setError('');
+    } catch (e: any) {
+      setError(e.message || 'Erro');
+    } finally {
+      setLoading(false);
+    }
   }, []);
   useEffect(() => {
     reload();
     if (!interval) return undefined;
-    const x = setInterval(() => { if (AppState.currentState === 'active') reload(); }, interval);
+    const x = setInterval(() => {
+      if (AppState.currentState === 'active') reload();
+    }, interval);
     return () => clearInterval(x);
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   return { data, error, loading, reload, setData };
@@ -53,34 +85,48 @@ function matchTrace(m: Message, traces: any[]): string {
   if (m.traceId) return m.traceId;
   const ts = m.at ? Date.parse(m.at) : NaN;
   if (!Number.isFinite(ts) || !traces.length) return '';
-  let best: any = null, diff = Infinity;
-  for (const t of traces) {
-    if (!t?.id || !t.endedAt) continue;
-    const d = Math.abs(Number(t.endedAt) - ts);
-    if (d <= 20000 && d < diff) { best = t; diff = d; }
+  let best: any = null;
+  let diff = Infinity;
+  for (const tr of traces) {
+    if (!tr?.id || !tr.endedAt) continue;
+    const d = Math.abs(Number(tr.endedAt) - ts);
+    if (d <= 20000 && d < diff) {
+      best = tr;
+      diff = d;
+    }
   }
   if (best) return best.id;
   const ms = Number(m.usage?.ms) || 0;
   if (!ms) return '';
-  for (const t of traces) {
-    if (!t?.id || !t.startedAt) continue;
-    const d = Math.abs(Number(t.startedAt) - (ts - ms));
-    if (d <= 25000 && d < diff) { best = t; diff = d; }
+  for (const tr of traces) {
+    if (!tr?.id || !tr.startedAt) continue;
+    const d = Math.abs(Number(tr.startedAt) - (ts - ms));
+    if (d <= 25000 && d < diff) {
+      best = tr;
+      diff = d;
+    }
   }
   return best?.id || '';
 }
 
 export default function ChatScreen() {
-  return <ToastHost><ChatInner /></ToastHost>;
+  return (
+    <ToastHost>
+      <ChatInner />
+    </ToastHost>
+  );
 }
 
 function ChatInner() {
+  const t = useTheme();
   const toast = useToast();
   const router = useRouter();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ chat?: string; prefill?: string }>();
-  useLayoutEffect(() => { navigation.setOptions({ headerShown: false }); }, [navigation]);
+  useLayoutEffect(() => {
+    navigation.setOptions({ headerShown: false });
+  }, [navigation]);
 
   // ---------- dados ----------
   const chats = usePoll(() => chatApi.chats(), [], 15000);
@@ -96,7 +142,8 @@ function ChatInner() {
 
   const [current, setCurrent] = useState<string | null>(null);
   const [restored, setRestored] = useState(false);
-  const currentRef = useRef(current); currentRef.current = current;
+  const currentRef = useRef(current);
+  currentRef.current = current;
   const [messages, setMessages] = useState<Message[]>([]);
   const [chatInfo, setChatInfo] = useState<Chat | null>(null);
   const [live, setLive] = useState<Live | null>(null);
@@ -131,9 +178,12 @@ function ChatInner() {
   const [dismissedSug, setDismissedSug] = useState<string | null>(null);
 
   const tasksL = usePoll(current ? () => chatApi.tasks(current) : null, [current], 8000);
-  const runningTasks = (tasksL.data || []).filter((t: any) => t.status === 'running');
+  const runningTasks = (tasksL.data || []).filter((tk: any) => tk.status === 'running');
   const tracesL = usePoll(current ? () => chatApi.traces(current) : null, [current]);
-  const traces = useMemo(() => (Array.isArray(tracesL.data?.traces) ? tracesL.data.traces : Array.isArray(tracesL.data) ? tracesL.data : []), [tracesL.data]);
+  const traces = useMemo(
+    () => (Array.isArray(tracesL.data?.traces) ? tracesL.data.traces : Array.isArray(tracesL.data) ? tracesL.data : []),
+    [tracesL.data],
+  );
 
   // voz e última conversa persistidas
   useEffect(() => {
@@ -144,12 +194,21 @@ function ChatInner() {
       setRestored(true);
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const setVoiceMode = (on: boolean) => { AsyncStorage.setItem(VOICE_KEY, on ? '1' : '0'); setVoiceModeState(on); if (!on) stopAudio(); };
-  const speakRef = useRef({ voiceMode, lastVoice: false }); speakRef.current.voiceMode = voiceMode;
+
+  const setVoiceMode = (on: boolean) => {
+    AsyncStorage.setItem(VOICE_KEY, on ? '1' : '0');
+    setVoiceModeState(on);
+    if (!on) stopAudio();
+  };
+  const speakRef = useRef({ voiceMode, lastVoice: false });
+  speakRef.current.voiceMode = voiceMode;
 
   // deep link: /chat?chat=ID&prefill=texto (ex.: Skills › Usar no chat)
   useEffect(() => {
-    if (params.chat) { const id = String(params.chat); switchChat(id.startsWith('web:') ? id : 'web:' + id); }
+    if (params.chat) {
+      const id = String(params.chat);
+      switchChat(id.startsWith('web:') ? id : 'web:' + id);
+    }
     if (params.prefill) setText(String(params.prefill));
   }, [params.chat, params.prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -157,21 +216,38 @@ function ChatInner() {
   const emptyDrafts = useRef(new Set<string>());
   const discardEmptyDraft = (id: string | null) => {
     if (!id || !emptyDrafts.current.delete(id)) return;
-    chatApi.messages(id).then(({ messages: h }) => { if (Array.isArray(h) && !h.length) { msgCache.delete(id); return chatApi.deleteChat(id); } })
-      .then(() => chats.reload()).catch(() => {});
+    chatApi
+      .messages(id)
+      .then(({ messages: h }) => {
+        if (Array.isArray(h) && !h.length) {
+          msgCache.delete(id);
+          return chatApi.deleteChat(id);
+        }
+      })
+      .then(() => chats.reload())
+      .catch(() => {});
   };
   const sendingChat = useRef<string | null>(null);
   const switchChat = (id: string | null) => {
-    if (currentRef.current && currentRef.current !== id && sendingChat.current !== currentRef.current) discardEmptyDraft(currentRef.current);
+    if (currentRef.current && currentRef.current !== id && sendingChat.current !== currentRef.current) {
+      discardEmptyDraft(currentRef.current);
+    }
     setCurrent(id);
     if (id) AsyncStorage.setItem(LAST_CHAT_KEY, id);
   };
-  const select = (id: string) => { haptic('select'); switchChat(id); setShowList(false); };
+  const select = (id: string) => {
+    glassHaptic.selection();
+    switchChat(id);
+    setShowList(false);
+  };
 
   // seleciona a primeira conversa se nenhuma (ou uma apagada) estiver aberta
   useEffect(() => {
     if (!restored || chats.loading || !chats.data) return;
-    if (!webChats.length) { if (current) setCurrent(null); return; }
+    if (!webChats.length) {
+      if (current) setCurrent(null);
+      return;
+    }
     if (!current || !webChats.some((c) => c.id === current)) {
       if (current && emptyDrafts.current.has(current)) return;
       switchChat(webChats.filter((c) => !c.archived)[0]?.id || webChats[0].id);
@@ -188,17 +264,29 @@ function ChatInner() {
       if (!chat || !DEFAULT_TITLES.includes(chat.title)) return;
       const first = h.find((m) => m.role === 'user' && (m.text || m.transcript));
       if (!first || !chat.provider) return;
-      const prompt = ['Crie um título curto e específico para esta conversa, em português.', 'Responda somente com o título, sem aspas nem explicações, com no máximo 7 palavras.', '', String(first.text || first.transcript).slice(0, 3000)].join('\n');
+      const prompt = [
+        'Crie um título curto e específico para esta conversa, em português.',
+        'Responda somente com o título, sem aspas nem explicações, com no máximo 7 palavras.',
+        '',
+        String(first.text || first.transcript).slice(0, 3000),
+      ].join('\n');
       const r = await chatApi.council(prompt, [chat.provider]);
       const resp = r.synthesis || r.opinions?.find((o: any) => o.provider === chat.provider)?.text || '';
-      const title = resp.replace(/^\s*["'`]+|["'`]+\s*$/g, '').replace(/^(título|title)\s*:\s*/i, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const title = resp
+        .replace(/^\s*["'`]+|["'`]+\s*$/g, '')
+        .replace(/^(título|title)\s*:\s*/i, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 60);
       if (!title) return;
       const latest = await chatApi.messages(id);
       if (!latest.chat || !DEFAULT_TITLES.includes(latest.chat.title)) return;
       const upd = await chatApi.patchChat(id, { title });
       if (currentRef.current === id) setChatInfo(upd);
       chats.reload();
-    } catch { /* mantém o título */ }
+    } catch {
+      /* mantém o título */
+    }
   };
 
   // ---------- histórico + eventos ao vivo ----------
@@ -206,63 +294,173 @@ function ChatInner() {
     try {
       const r = await chatApi.messages(id);
       msgCache.set(id, r);
-      if (currentRef.current === id) { setMessages(r.messages || []); setChatInfo(r.chat); setLoadErr(''); }
-    } catch (e: any) { if (currentRef.current === id) setLoadErr(e.message); }
-    finally { if (currentRef.current === id) setLoadingMsgs(false); }
+      if (currentRef.current === id) {
+        setMessages(r.messages || []);
+        setChatInfo(r.chat);
+        setLoadErr('');
+      }
+    } catch (e: any) {
+      if (currentRef.current === id) setLoadErr(e.message);
+    } finally {
+      if (currentRef.current === id) setLoadingMsgs(false);
+    }
   }, []);
-  const markRead = (id: string) => { if (AppState.currentState === 'active') chatApi.patchChat(id, { read: true }).then(() => chats.reload()).catch(() => {}); };
+
+  const markRead = (id: string) => {
+    if (AppState.currentState === 'active') {
+      chatApi
+        .patchChat(id, { read: true })
+        .then(() => chats.reload())
+        .catch(() => {});
+    }
+  };
 
   useEffect(() => {
-    if (!current) { setMessages([]); setChatInfo(null); setLive(null); return undefined; }
+    if (!current) {
+      setMessages([]);
+      setChatInfo(null);
+      setLive(null);
+      return undefined;
+    }
     const id = current;
     const cached = msgCache.get(id);
-    setMessages(cached?.messages || []); setChatInfo(cached?.chat || null);
-    setLive(null); setLoadErr(''); setQueuedAhead(0); setMsgSearch(''); setMsgSearchOpen(false); setAtBottom(true);
+    setMessages(cached?.messages || []);
+    setChatInfo(cached?.chat || null);
+    setLive(null);
+    setLoadErr('');
+    setQueuedAhead(0);
+    setMsgSearch('');
+    setMsgSearchOpen(false);
+    setAtBottom(true);
     setLoadingMsgs(!cached);
     loadMessages(id);
+
     const sse = openSSE(eventsUrl(id), (ev) => {
       if (currentRef.current !== id) return;
       switch (ev.type) {
         case 'hello':
           loadMessages(id);
-          setLive(ev.running ? { started: ev.running.started || Date.now(), texts: [], tools: [], delegations: [], prompts: ev.prompt ? [ev.prompt] : [], phase: 'thinking' } : null);
+          setLive(
+            ev.running
+              ? {
+                  started: ev.running.started || Date.now(),
+                  texts: [],
+                  tools: [],
+                  delegations: [],
+                  prompts: ev.prompt ? [ev.prompt] : [],
+                  phase: 'thinking',
+                }
+              : null,
+          );
           break;
         case 'message': {
           setMessages((ms) => (ms.some((m) => m.id === ev.message.id) ? ms : [...ms, ev.message]));
           if (ev.message.role === 'assistant') {
             markRead(id);
             const sp = speakRef.current;
-            if (!ev.message.error && !ev.message.stopped && ev.message.text && (sp.voiceMode || sp.lastVoice)) speak(ev.message.id, id, ev.message.tts).catch(() => {});
+            if (!ev.message.error && !ev.message.stopped && ev.message.text && (sp.voiceMode || sp.lastVoice)) {
+              speak(ev.message.id, id, ev.message.tts).catch(() => {});
+            }
           }
           break;
         }
         case 'update':
-          setMessages((ms) => ms.map((m) => {
-            if (m.id !== ev.id) return m;
-            const p = ev.patch || {};
-            if (p.meta && m.meta) {
-              const meta = { ...m.meta, ...p.meta };
-              if (p.meta.card && m.meta.card) meta.card = { ...m.meta.card, ...p.meta.card, ...(p.meta.card.done || m.meta.card.done ? { done: { ...(m.meta.card.done || {}), ...(p.meta.card.done || {}) } } : {}) };
-              return { ...m, ...p, meta };
-            }
-            return { ...m, ...p };
-          }));
+          setMessages((ms) =>
+            ms.map((m) => {
+              if (m.id !== ev.id) return m;
+              const p = ev.patch || {};
+              if (p.meta && m.meta) {
+                const meta = { ...m.meta, ...p.meta };
+                if (p.meta.card && m.meta.card) {
+                  meta.card = {
+                    ...m.meta.card,
+                    ...p.meta.card,
+                    ...(p.meta.card.done || m.meta.card.done
+                      ? { done: { ...(m.meta.card.done || {}), ...(p.meta.card.done || {}) } }
+                      : {}),
+                  };
+                }
+                return { ...m, ...p, meta };
+              }
+              return { ...m, ...p };
+            }),
+          );
           break;
         case 'start':
-          setLive({ started: Date.now(), texts: [], tools: [], delegations: [], prompts: [], provider: ev.provider, bot: ev.bot, phase: 'thinking' });
-          setQueuedAhead((q) => Math.max(0, q - 1)); tracesL.reload();
+          setLive({
+            started: Date.now(),
+            texts: [],
+            tools: [],
+            delegations: [],
+            prompts: [],
+            provider: ev.provider,
+            bot: ev.bot,
+            phase: 'thinking',
+          });
+          setQueuedAhead((q) => Math.max(0, q - 1));
+          tracesL.reload();
           break;
-        case 'init': setLive((l) => l && { ...l, model: ev.model, mcp: ev.mcp }); break;
-        case 'text': setLive((l) => l && { ...l, texts: [...l.texts, ev.text], phase: 'writing' }); break;
-        case 'tool': setLive((l) => l && { ...l, tools: [...l.tools, { id: ev.id, name: ev.name, input: ev.input, t0: Date.now() }], phase: 'thinking' }); break;
-        case 'tool_result': setLive((l) => l && { ...l, tools: l.tools.map((x) => (x.id === ev.id ? { ...x, result: ev.text, isError: ev.isError, ms: x.t0 ? Date.now() - x.t0 : undefined } : x)), phase: 'thinking' }); break;
-        case 'delegation': setLive((l) => l && { ...l, delegations: l.delegations.some((d) => d.id === ev.ask.id) ? l.delegations.map((d) => (d.id === ev.ask.id ? ev.ask : d)) : [...l.delegations, ev.ask] }); break;
+        case 'init':
+          setLive((l) => l && { ...l, model: ev.model, mcp: ev.mcp });
+          break;
+        case 'text':
+          setLive((l) => l && { ...l, texts: [...l.texts, ev.text], phase: 'writing' });
+          break;
+        case 'tool':
+          setLive(
+            (l) =>
+              l && {
+                ...l,
+                tools: [...l.tools, { id: ev.id, name: ev.name, input: ev.input, t0: Date.now() }],
+                phase: 'thinking',
+              },
+          );
+          break;
+        case 'tool_result':
+          setLive(
+            (l) =>
+              l && {
+                ...l,
+                tools: l.tools.map((x) =>
+                  x.id === ev.id
+                    ? { ...x, result: ev.text, isError: ev.isError, ms: x.t0 ? Date.now() - x.t0 : undefined }
+                    : x,
+                ),
+                phase: 'thinking',
+              },
+          );
+          break;
+        case 'delegation':
+          setLive(
+            (l) =>
+              l && {
+                ...l,
+                delegations: l.delegations.some((d) => d.id === ev.ask.id)
+                  ? l.delegations.map((d) => (d.id === ev.ask.id ? ev.ask : d))
+                  : [...l.delegations, ev.ask],
+              },
+          );
+          break;
         case 'prompt':
-          setLive((l) => l && { ...l, prompts: l.prompts.some((p) => p.id === ev.prompt.id) ? l.prompts.map((p) => (p.id === ev.prompt.id ? ev.prompt : p)) : [...l.prompts, ev.prompt] });
-          haptic('medium'); chats.reload();
+          setLive(
+            (l) =>
+              l && {
+                ...l,
+                prompts: l.prompts.some((p) => p.id === ev.prompt.id)
+                  ? l.prompts.map((p) => (p.id === ev.prompt.id ? ev.prompt : p))
+                  : [...l.prompts, ev.prompt],
+              },
+          );
+          glassHaptic.medium();
+          chats.reload();
           break;
         case 'idle':
-          setLive(null); setQueuedAhead(0); chats.reload(); tracesL.reload(); autoTitle(id); markRead(id);
+          setLive(null);
+          setQueuedAhead(0);
+          chats.reload();
+          tracesL.reload();
+          autoTitle(id);
+          markRead(id);
           break;
         default:
       }
@@ -273,51 +471,79 @@ function ChatInner() {
   // voltar ao app: recarrega histórico e lista
   useEffect(() => {
     const sub = AppState.addEventListener('change', (st) => {
-      if (st === 'active') { chats.reload(); if (currentRef.current) loadMessages(currentRef.current); }
+      if (st === 'active') {
+        chats.reload();
+        if (currentRef.current) loadMessages(currentRef.current);
+      }
     });
     return () => sub.remove();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- derivados ----------
-  const info: Chat | null = (chatInfo && (!chatInfo.id || chatInfo.id === current) ? chatInfo : null) || webChats.find((c) => c.id === current) || null;
+  const info: Chat | null =
+    (chatInfo && (!chatInfo.id || chatInfo.id === current) ? chatInfo : null) ||
+    webChats.find((c) => c.id === current) ||
+    null;
   const sessChat = info ? webChats.find((c) => c.id === info.id) || info : null;
   const sessNote = sessionNotice(sessChat);
-  const lockHint = isSessionLocked(sessChat) ? `Sessão ao vivo do ${channelLabel(chatChannel(sessChat))}: troque de bot ou reinicie por lá (/bot, /new).` : '';
-  const activeBot = botsById[info?.bot || 'default'] || botsById.default || bots.find((b) => b.isDefault) || undefined;
+  const lockHint = isSessionLocked(sessChat)
+    ? `Sessão ao vivo do ${channelLabel(chatChannel(sessChat))}: troque de bot ou reinicie por lá (/bot, /new).`
+    : '';
+  const activeBot =
+    botsById[info?.bot || 'default'] || botsById.default || bots.find((b) => b.isDefault) || undefined;
   const activeProject = useMemo(() => {
     const pid = sessChat?.projectId || info?.projectId;
     if (!pid) return null;
-    return { ...(sessChat?.project || info?.project || {}), ...((projectsL.data || []).find((p) => p.id === pid) || {}) };
+    return {
+      ...(sessChat?.project || info?.project || {}),
+      ...((projectsL.data || []).find((p) => p.id === pid) || {}),
+    };
   }, [sessChat, info, projectsL.data]);
   const ml = modelLabel(info, providers.data);
   const autoMode = autoModeStatus(info, activeBot, settingsL.data?.routing);
   const autoOn = autoMode.on && !autoMode.locked;
-  const activeLimit = useMemo(() => getProviderLimitStatus(usage.data, info, providers.data, Date.now()), [usage.data, info, providers.data]);
-  const unreadOthers = webChats.filter((c) => c.id !== current && !c.archived && (c.unread || c.pendingPrompt)).length;
+  const activeLimit = useMemo(
+    () => getProviderLimitStatus(usage.data, info, providers.data, Date.now()),
+    [usage.data, info, providers.data],
+  );
+  const unreadOthers = webChats.filter(
+    (c) => c.id !== current && !c.archived && (c.unread || c.pendingPrompt),
+  ).length;
 
   const shown = useMemo(() => {
     const q = msgSearch.trim().toLowerCase();
     return q ? messages.filter((m) => (m.text || m.transcript || '').toLowerCase().includes(q)) : messages;
   }, [messages, msgSearch]);
+
   const retryTexts = useMemo(() => {
     let last: string | null = null;
     const map: Record<string, string | null> = {};
-    for (const m of shown) { map[m.id] = m.role === 'assistant' ? last : null; if (m.role === 'user' && m.text) last = m.text; }
+    for (const m of shown) {
+      map[m.id] = m.role === 'assistant' ? last : null;
+      if (m.role === 'user' && m.text) last = m.text;
+    }
     return map;
   }, [shown]);
+
   const reversed = useMemo(() => [...shown].reverse(), [shown]);
   const lastMsg = !msgSearch && !live && shown.length ? shown[shown.length - 1] : null;
-  const suggestions = lastMsg && lastMsg.role === 'assistant' && lastMsg.id !== dismissedSug && Array.isArray(lastMsg.suggestions) ? lastMsg.suggestions : [];
+  const suggestions =
+    lastMsg && lastMsg.role === 'assistant' && lastMsg.id !== dismissedSug && Array.isArray(lastMsg.suggestions)
+      ? lastMsg.suggestions
+      : [];
 
   // ---------- ações ----------
   const newChat = async (projectId = '') => {
     try {
+      glassHaptic.selection();
       const c = await chatApi.newWeb(projectId ? { projectId } : {});
       emptyDrafts.current.add(c.id);
       await chats.reload();
       select(c.id);
       setTimeout(() => composer.current?.focus(), 350);
-    } catch (e: any) { toast(e.message, 'err'); }
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
   };
 
   const send = async (voice?: VoiceClip | null, override?: string) => {
@@ -326,44 +552,86 @@ function ChatInner() {
     if (!msg && !pending.length && !voice) return false;
     if (voice || !isBridgeControlCommand(msg)) {
       const blocked = getProviderLimitStatus(usage.data, info, providers.data, Date.now());
-      if (blocked) { haptic('medium'); setLimitModal(blocked); return false; }
+      if (blocked) {
+        glassHaptic.warning();
+        setLimitModal(blocked);
+        return false;
+      }
     }
-    if (!voice) haptic('light');
     let id = current;
     setSending(true);
     sendingChat.current = id;
     try {
-      const payload: any[] = await Promise.all(pending.map(async (f) => ({ name: f.name, type: f.type, data: await readUriBase64(f.uri) })));
-      if (voice) payload.push({ name: voice.name, type: voice.type, data: await readUriBase64(voice.uri), voice: true });
+      const payload: any[] = await Promise.all(
+        pending.map(async (f) => ({ name: f.name, type: f.type, data: await readUriBase64(f.uri) })),
+      );
+      if (voice) {
+        payload.push({ name: voice.name, type: voice.type, data: await readUriBase64(voice.uri), voice: true });
+      }
       if (!id) {
         const c = await chatApi.newWeb({});
-        id = c.id; sendingChat.current = id; emptyDrafts.current.add(c.id); switchChat(c.id);
+        id = c.id;
+        sendingChat.current = id;
+        emptyDrafts.current.add(c.id);
+        switchChat(c.id);
       }
-      if (override === undefined) { setText(''); setFiles([]); }
+      if (override === undefined) {
+        setText('');
+        setFiles([]);
+      }
       speakRef.current.lastVoice = Boolean(voice);
       const r = await chatApi.send(id, msg, payload);
       emptyDrafts.current.delete(id);
-      if (r?.injected) toast('📨 Passada para a tarefa em andamento');
-      else if (r?.ahead) { setQueuedAhead(r.ahead); toast(`Na fila: ${r.ahead} à frente`); }
+      if (r?.injected) toast('Passada para a tarefa em andamento');
+      else if (r?.ahead) {
+        setQueuedAhead(r.ahead);
+        toast(`Na fila: ${r.ahead} à frente`);
+      }
       setAtBottom(true);
       listRef.current?.scrollToOffset({ offset: 0, animated: true });
       chats.reload();
       return true;
     } catch (e: any) {
       toast(e.message, 'err');
-      if (override === undefined) { setText(msg); setFiles(pending); }
+      if (override === undefined) {
+        setText(msg);
+        setFiles(pending);
+      }
       return false;
-    } finally { setSending(false); sendingChat.current = null; }
+    } finally {
+      setSending(false);
+      sendingChat.current = null;
+    }
   };
 
   const change = async (b: any) => {
     if (!current) return;
-    if (lockHint && (b.reset || ('bot' in b && b.bot !== info?.bot))) { toast(lockHint, 'err'); return; }
+    if (lockHint && (b.reset || ('bot' in b && b.bot !== info?.bot))) {
+      toast(lockHint, 'err');
+      return;
+    }
     const prev = chatInfo;
-    if (info && (b.bot || 'provider' in b || 'model' in b || 'effort' in b || 'agyModel' in b || 'agyEffort' in b || 'dsModel' in b)) setChatInfo({ ...info, ...b });
-    try { setChatInfo(await chatApi.patchChat(current, b)); chats.reload(); }
-    catch (e: any) { setChatInfo(prev); toast(e.message, 'err'); }
+    if (
+      info &&
+      (b.bot ||
+        'provider' in b ||
+        'model' in b ||
+        'effort' in b ||
+        'agyModel' in b ||
+        'agyEffort' in b ||
+        'dsModel' in b)
+    ) {
+      setChatInfo({ ...info, ...b });
+    }
+    try {
+      setChatInfo(await chatApi.patchChat(current, b));
+      chats.reload();
+    } catch (e: any) {
+      setChatInfo(prev);
+      toast(e.message, 'err');
+    }
   };
+
   const setAutoLock = async (next: boolean) => {
     if (!info || !current || autoBusy) return;
     const locked = Boolean(info.autoLock || info.tierLock || info.providerLock);
@@ -372,90 +640,224 @@ function ChatInner() {
     setAutoBusy(true);
     setChatInfo({ ...info, autoLock: next, tierLock: next, providerLock: next });
     try {
-      setChatInfo(await chatApi.patchChat(current, { autoLock: next })); chats.reload();
-      toast(next ? 'Auto fixo: modelo e provedor travados nesta conversa' : 'Roteamento automático liberado nesta conversa');
-    } catch (e: any) { setChatInfo(prev); toast(e.message, 'err'); } finally { setAutoBusy(false); }
+      setChatInfo(await chatApi.patchChat(current, { autoLock: next }));
+      chats.reload();
+      toast(
+        next ? 'Auto fixo: modelo e provedor travados nesta conversa' : 'Roteamento automático liberado nesta conversa',
+      );
+    } catch (e: any) {
+      setChatInfo(prev);
+      toast(e.message, 'err');
+    } finally {
+      setAutoBusy(false);
+    }
   };
-  const reset = async () => { await change({ reset: true }); toast('A próxima mensagem começa uma sessão nova (o histórico fica).'); };
-  const stop = async () => { if (!current) return; haptic('medium'); try { await chatApi.stopChat(current); } catch (e: any) { toast(e.message, 'err'); } };
+
+  const reset = async () => {
+    await change({ reset: true });
+    toast('A próxima mensagem começa uma sessão nova (o histórico fica).');
+  };
+
+  const stop = async () => {
+    if (!current) return;
+    glassHaptic.medium();
+    try {
+      await chatApi.stopChat(current);
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
+  };
+
   const remove = async (target: Chat | null) => {
     const id = target?.id || current;
     if (!id) return;
     if (!(await confirmAsk('Apagar conversa?', 'Apagar esta conversa e o histórico dela?', 'Apagar'))) return;
     try {
-      emptyDrafts.current.delete(id); msgCache.delete(id);
+      emptyDrafts.current.delete(id);
+      msgCache.delete(id);
       await chatApi.deleteChat(id);
       if (id === current) setCurrent(null);
       chats.reload();
-    } catch (e: any) { toast(e.message, 'err'); }
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
   };
+
   const clearAll = async () => {
     if (!webChats.length) return;
-    if (!(await confirmAsk('Apagar todas as conversas?', `${webChats.length} conversas e históricos serão apagados.`, 'Apagar'))) return;
+    if (
+      !(await confirmAsk(
+        'Apagar todas as conversas?',
+        `${webChats.length} conversas e históricos serão apagados.`,
+        'Apagar',
+      ))
+    )
+      return;
     try {
       await Promise.all(webChats.map((c) => chatApi.deleteChat(c.id).catch(() => {})));
-      msgCache.clear(); emptyDrafts.current.clear(); AsyncStorage.removeItem(LAST_CHAT_KEY);
-      setCurrent(null); setMessages([]); setChatInfo(null); setShowList(false);
-      toast('Todas as conversas foram apagadas'); chats.reload();
-    } catch (e: any) { toast(e.message, 'err'); }
+      msgCache.clear();
+      emptyDrafts.current.clear();
+      AsyncStorage.removeItem(LAST_CHAT_KEY);
+      setCurrent(null);
+      setMessages([]);
+      setChatInfo(null);
+      setShowList(false);
+      toast('Todas as conversas foram apagadas');
+      chats.reload();
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
   };
-  const togglePin = async (c: Chat) => { try { await chatApi.patchChat(c.id, { pinned: !c.pinned }); chats.reload(); } catch (e: any) { toast(e.message, 'err'); } };
-  const toggleArchive = async (c: Chat) => { try { await chatApi.patchChat(c.id, { archived: !c.archived }); chats.reload(); } catch (e: any) { toast(e.message, 'err'); } };
+
+  const togglePin = async (c: Chat) => {
+    try {
+      await chatApi.patchChat(c.id, { pinned: !c.pinned });
+      chats.reload();
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
+  };
+
+  const toggleArchive = async (c: Chat) => {
+    try {
+      await chatApi.patchChat(c.id, { archived: !c.archived });
+      chats.reload();
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
+  };
+
   const moveToProject = async (c: Chat, pid: string, p: any) => {
     try {
       const upd = await chatApi.patchChat(c.id, { projectId: pid || '' });
       if (c.id === current) setChatInfo(upd);
-      chats.reload(); projectsL.reload();
+      chats.reload();
+      projectsL.reload();
       toast(pid && p ? `Movida para ${p.name}` : 'Conversa desvinculada do projeto');
-    } catch (e: any) { toast(e.message, 'err'); }
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
   };
+
   const openTraces = (traceId = '') => {
     if (!current) return;
-    router.push({ pathname: '/command', params: { tab: 'flow', chat: current, scope: traceId ? 'run' : 'chat', ...(traceId ? { trace: traceId } : {}) } } as any);
+    router.push({
+      pathname: '/command',
+      params: { tab: 'flow', chat: current, scope: traceId ? 'run' : 'chat', ...(traceId ? { trace: traceId } : {}) },
+    } as any);
   };
+
   const refreshLimit = async () => {
     setRefreshingLimit(true);
     try {
       const fresh = await chatApi.usage();
       usage.setData(fresh);
       const next = getProviderLimitStatus(fresh, info, providers.data, Date.now());
-      if (next) setLimitModal(next); else { setLimitModal(null); toast('Limite liberado: pode enviar'); }
-    } catch (e: any) { toast(e.message, 'err'); } finally { setRefreshingLimit(false); }
+      if (next) setLimitModal(next);
+      else {
+        setLimitModal(null);
+        toast('Limite liberado: pode enviar');
+      }
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally {
+      setRefreshingLimit(false);
+    }
   };
 
   const latest = useRef<MsgActions>(null as any);
   latest.current = {
-    resend: (t) => { setText(t); composer.current?.focus(); },
-    quote: (t) => { const snip = t.trim().split('\n').slice(0, 3).map((l) => '> ' + l).join('\n'); setText((p) => (p ? p + '\n' : '') + snip + '\n\n'); composer.current?.focus(); },
+    resend: (txt) => {
+      setText(txt);
+      composer.current?.focus();
+    },
+    quote: (txt) => {
+      const snip = txt
+        .trim()
+        .split('\n')
+        .slice(0, 3)
+        .map((l) => '> ' + l)
+        .join('\n');
+      setText((p) => (p ? p + '\n' : '') + snip + '\n\n');
+      composer.current?.focus();
+    },
     fork: async (m) => {
       if (!current) return;
-      try { const r = await chatApi.forkChat(current, { upToMessageId: m.id }); if (r?.chat?.id) { toast('Conversa ramificada (Fork)'); await chats.reload(); select(r.chat.id); } }
-      catch (e: any) { toast(e.message || 'Falha ao ramificar', 'err'); }
+      try {
+        const r = await chatApi.forkChat(current, { upToMessageId: m.id });
+        if (r?.chat?.id) {
+          toast('Conversa ramificada (Fork)');
+          await chats.reload();
+          select(r.chat.id);
+        }
+      } catch (e: any) {
+        toast(e.message || 'Falha ao ramificar', 'err');
+      }
     },
     correct: (m) => setCorrectMsg(m),
-    retry: (t) => { send(null, t); },
+    retry: (txt) => {
+      send(null, txt);
+    },
     trace: (tid) => openTraces(tid),
     capture: (kind, m) => setCapture({ kind, m }),
-    updateCard: (id, card) => setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, meta: { ...(x.meta || {}), card } } : x))),
+    updateCard: (id, card) =>
+      setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, meta: { ...(x.meta || {}), card } } : x))),
     menu: (title, items) => setMenu({ title, items }),
-    selectText: (t) => setSelText(t),
+    selectText: (txt) => setSelText(txt),
   };
-  const actions = useMemo<MsgActions>(() => ({
-    resend: (t) => latest.current.resend(t), quote: (t) => latest.current.quote(t), fork: (m) => latest.current.fork(m), correct: (m) => latest.current.correct(m),
-    retry: (t) => latest.current.retry(t), trace: (t) => latest.current.trace(t), capture: (k, m) => latest.current.capture(k, m),
-    updateCard: (i, c) => latest.current.updateCard(i, c), menu: (t, i) => latest.current.menu(t, i), selectText: (t) => latest.current.selectText(t),
-  }), []);
+
+  const actions = useMemo<MsgActions>(
+    () => ({
+      resend: (txt) => latest.current.resend(txt),
+      quote: (txt) => latest.current.quote(txt),
+      fork: (m) => latest.current.fork(m),
+      correct: (m) => latest.current.correct(m),
+      retry: (txt) => latest.current.retry(txt),
+      trace: (tid) => latest.current.trace(tid),
+      capture: (k, m) => latest.current.capture(k, m),
+      updateCard: (i, c) => latest.current.updateCard(i, c),
+      menu: (title, i) => latest.current.menu(title, i),
+      selectText: (txt) => latest.current.selectText(txt),
+    }),
+    [],
+  );
 
   const moreItems: MenuItem[] = [
     info && { icon: 'hardware-chip-outline', label: 'Modelo e esforço', onPress: () => setShowModel(true) },
-    info && { icon: 'refresh-circle-outline', label: 'Nova sessão (zera o contexto)', onPress: () => { if (lockHint) toast(lockHint, 'err'); else reset(); } },
+    info && {
+      icon: 'refresh-circle-outline',
+      label: 'Nova sessão (zera o contexto)',
+      onPress: () => {
+        if (lockHint) toast(lockHint, 'err');
+        else reset();
+      },
+    },
     info && { icon: 'pencil-outline', label: 'Renomear', onPress: () => setRenaming(info) },
-    { icon: voiceMode ? 'volume-mute-outline' : 'volume-high-outline', label: voiceMode ? 'Desligar modo voz' : 'Modo voz (lê as respostas)', onPress: () => setVoiceMode(!voiceMode) },
+    {
+      icon: voiceMode ? 'volume-mute-outline' : 'volume-high-outline',
+      label: voiceMode ? 'Desligar modo voz' : 'Modo voz (lê as respostas)',
+      onPress: () => setVoiceMode(!voiceMode),
+    },
     info && { icon: 'search-outline', label: 'Buscar nas mensagens', onPress: () => setMsgSearchOpen(true) },
-    info && { icon: 'layers-outline', label: runningTasks.length ? `Nova tarefa paralela (${runningTasks.length} rodando)` : 'Nova tarefa paralela', onPress: () => setTaskOpen(true) },
-    info && { icon: 'sparkles-outline', label: 'Conselho multi-modelo (/council)', onPress: () => { setText((p) => (p.startsWith('/council ') ? p : '/council ' + p)); composer.current?.focus(); } },
+    info && {
+      icon: 'layers-outline',
+      label: runningTasks.length ? `Nova tarefa paralela (${runningTasks.length} rodando)` : 'Nova tarefa paralela',
+      onPress: () => setTaskOpen(true),
+    },
+    info && {
+      icon: 'sparkles-outline',
+      label: 'Conselho multi-modelo (/council)',
+      onPress: () => {
+        setText((p) => (p.startsWith('/council ') ? p : '/council ' + p));
+        composer.current?.focus();
+      },
+    },
     info && { icon: 'git-network-outline', label: 'Grafo e waterfall (fluxo)', onPress: () => openTraces('') },
-    info && { icon: 'folder-outline', label: activeProject ? `Projeto: ${activeProject.name || ''}` : 'Mover para projeto', onPress: () => setMoveChat(info) },
+    info && {
+      icon: 'folder-outline',
+      label: activeProject ? `Projeto: ${activeProject.name || ''}` : 'Mover para projeto',
+      onPress: () => setMoveChat(info),
+    },
     { icon: 'arrow-undo-outline', label: 'Checkpoints e desfazer', onPress: () => setUndoOpen(true) },
     { icon: 'desktop-outline', label: 'Abrir Computador ao Vivo', onPress: () => router.push('/computer' as any) },
     info && { icon: 'trash-outline', label: 'Apagar conversa', danger: true, onPress: () => remove(info) },
@@ -466,42 +868,163 @@ function ChatInner() {
     if (b !== atBottom) setAtBottom(b);
   };
 
+  const pillSub = useMemo(() => {
+    if (live) return 'trabalhando…';
+    const parts: string[] = [];
+    if (autoOn) parts.push('Auto');
+    if (ml?.name) parts.push(ml.name);
+    if (!autoOn && ml?.effort) parts.push(ml.effort);
+    if (activeProject?.name) parts.push(activeProject.name);
+    return parts.join(' · ') || activeBot?.name || 'Agent';
+  }, [live, autoOn, ml, activeProject?.name, activeBot?.name]);
+
   // ---------- render ----------
   const header = (
-    <View style={[s.header, { paddingTop: insets.top + 6 }]}>
-      <View>
-        <IconBtn icon="menu" size={24} label="Conversas" onPress={() => setShowList(true)} />
-        {unreadOthers ? <View style={s.unreadDot}><Text style={{ color: '#000', fontSize: 10, fontWeight: '800' }}>{unreadOthers > 9 ? '9+' : unreadOthers}</Text></View> : null}
-      </View>
-      <Pressable style={s.headCenter} onPress={() => info && setShowModel(true)} onLongPress={() => info && setRenaming(info)}>
-        <BotAvatar bot={activeBot} size={30} />
-        <View style={{ flex: 1 }}>
-          <Text style={s.headTitle} numberOfLines={1}>{info?.title || 'Chat'}</Text>
-          <Text style={s.headSub} numberOfLines={1}>
-            {activeBot?.name || 'Agent'}{activeProject?.name ? ' · 📁 ' + activeProject.name : ''}{live ? ' · trabalhando…' : ''}
-          </Text>
-        </View>
+    <GlassSurface
+      noBorder
+      fallbackBg={t.panel}
+      style={[
+        s.header,
+        {
+          paddingTop: insets.top + 6,
+          borderBottomColor: t.border,
+        },
+      ]}
+    >
+      <Pressable
+        onPress={() => {
+          glassHaptic.selection();
+          setShowList(true);
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="Histórico de conversas"
+        style={({ pressed }) => ({
+          opacity: pressed ? 0.78 : 1,
+          transform: [{ scale: pressed ? 0.94 : 1 }],
+        })}
+      >
+        <GlassSurface isInteractive style={s.circleBtn}>
+          <NativeIcon sf="line.3.horizontal" fallback="menu" size={19} color={t.text} weight="medium" />
+        </GlassSurface>
+        {unreadOthers ? (
+          <View style={[s.unreadDot, { backgroundColor: t.danger }]}>
+            <Text style={s.unreadText}>{unreadOthers > 9 ? '9+' : unreadOthers}</Text>
+          </View>
+        ) : null}
       </Pressable>
-      <IconBtn icon="create-outline" size={22} label="Nova conversa" onPress={() => newChat()} />
-      <IconBtn icon="ellipsis-horizontal-circle-outline" size={24} label="Mais" onPress={() => setShowMore(true)} />
-    </View>
+
+      <Pressable
+        style={({ pressed }) => [
+          s.pillWrap,
+          { opacity: pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
+        ]}
+        onPress={() => {
+          if (!info) return;
+          glassHaptic.selection();
+          setShowModel(true);
+        }}
+        onLongPress={() => {
+          if (!info) return;
+          glassHaptic.medium();
+          setRenaming(info);
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="Selecionar bot e modelo"
+      >
+        <GlassPill style={s.botPill}>
+          <View
+            style={[
+              s.statusDot,
+              { backgroundColor: activeLimit ? t.danger : live ? t.warn : t.ok },
+            ]}
+          />
+          <View style={s.pillTxt}>
+            <Text style={[s.headTitle, { color: t.text }]} numberOfLines={1}>
+              {info?.title || activeBot?.name || 'Chat'}
+            </Text>
+            <Text style={[s.headSub, { color: activeLimit ? t.danger : t.muted }]} numberOfLines={1}>
+              {pillSub}
+            </Text>
+          </View>
+          <NativeIcon sf="chevron.down" fallback="chevron-down" size={12} color={t.muted} weight="semibold" />
+        </GlassPill>
+      </Pressable>
+
+      <View style={s.headRight}>
+        <Pressable
+          onPress={() => newChat()}
+          accessibilityRole="button"
+          accessibilityLabel="Nova conversa"
+          style={({ pressed }) => ({
+            opacity: pressed ? 0.78 : 1,
+            transform: [{ scale: pressed ? 0.94 : 1 }],
+          })}
+        >
+          <GlassSurface isInteractive style={s.circleBtn}>
+            <NativeIcon sf="square.and.pencil" fallback="create-outline" size={18} color={t.text} weight="medium" />
+          </GlassSurface>
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            glassHaptic.selection();
+            setShowMore(true);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Mais opções"
+          style={({ pressed }) => ({
+            opacity: pressed ? 0.78 : 1,
+            transform: [{ scale: pressed ? 0.94 : 1 }],
+          })}
+        >
+          <GlassSurface isInteractive style={s.circleBtn}>
+            <NativeIcon sf="ellipsis" fallback="ellipsis-horizontal" size={18} color={t.text} weight="semibold" />
+          </GlassSurface>
+        </Pressable>
+      </View>
+    </GlassSurface>
   );
 
   const listHeader = (
     <View style={{ gap: 8, paddingTop: 4 }}>
       {live ? (
-        <LiveRun live={live} bot={botsById[live.bot || info?.bot || 'default'] || activeBot} botsById={botsById} onStop={stop}
-          onTrace={() => { const r = traces.find((t: any) => t.status === 'running'); openTraces(r?.id || ''); }}
-          onPromptAnswered={(u) => setLive((l) => l && { ...l, prompts: l.prompts.map((p) => (p.id === u.id ? u : p)) })} />
+        <LiveRun
+          live={live}
+          bot={botsById[live.bot || info?.bot || 'default'] || activeBot}
+          botsById={botsById}
+          onStop={stop}
+          onTrace={() => {
+            const r = traces.find((tr: any) => tr.status === 'running');
+            openTraces(r?.id || '');
+          }}
+          onPromptAnswered={(u) =>
+            setLive((l) => l && { ...l, prompts: l.prompts.map((p) => (p.id === u.id ? u : p)) })
+          }
+        />
       ) : null}
       {suggestions.length ? (
         <View style={s.sugWrap}>
           {suggestions.map((sg, i) => (
-            <Pressable key={(sg.label || '') + i} disabled={sending} style={({ pressed }) => [s.sug, pressed && { opacity: 0.7 }]}
-              onPress={async () => { const ok = await send(null, (sg as any).text || sg.prompt || sg.label); if (ok && lastMsg) setDismissedSug(lastMsg.id); }}>
-              <Text style={{ color: theme.text, fontWeight: '700' }}>{sg.label}</Text>
-              {sg.description ? <Text style={s.muted}>{sg.description}</Text> : null}
-            </Pressable>
+            <GlassPill
+              key={(sg.label || '') + i}
+              style={s.sugPill}
+              onPress={async () => {
+                if (sending) return;
+                const ok = await send(null, (sg as any).text || sg.prompt || sg.label);
+                if (ok && lastMsg) setDismissedSug(lastMsg.id);
+              }}
+            >
+              <View style={{ flexShrink: 1, gap: 1 }}>
+                <Text style={{ color: t.text, fontWeight: '600', fontSize: 13.5 }} numberOfLines={2}>
+                  {sg.label}
+                </Text>
+                {sg.description ? (
+                  <Text style={[s.muted, { color: t.muted }]} numberOfLines={2}>
+                    {sg.description}
+                  </Text>
+                ) : null}
+              </View>
+            </GlassPill>
           ))}
         </View>
       ) : null}
@@ -510,20 +1033,52 @@ function ChatInner() {
 
   const emptyState = (
     <View style={s.empty}>
-      {loadingMsgs ? <ActivityIndicator color={theme.accent} /> : (
+      {loadingMsgs ? (
+        <ActivityIndicator color={t.accent} />
+      ) : (
         <>
-          {activeProject ? <Text style={{ fontSize: 48 }}>{activeProject.emoji || '📁'}</Text> : <BotAvatar bot={activeBot} size={64} />}
-          <Text style={s.emptyTitle}>{activeProject?.name || 'Fale com o agente'}</Text>
-          <Text style={[s.muted, { textAlign: 'center', fontSize: 14 }]}>
-            {activeProject ? (activeProject.description || activeProject.repo?.fullName || 'Conversa vinculada ao projeto.') : 'Mesmo agente do WhatsApp, com as mesmas ferramentas, MCPs e memória. As respostas aparecem aqui ao vivo.'}
+          {activeProject ? (
+            <View style={[s.projBadge, { backgroundColor: t.accent + '1a' }]}>
+              <NativeIcon sf="folder.fill" fallback="folder-outline" size={30} color={t.accent} />
+            </View>
+          ) : (
+            <BotAvatar bot={activeBot} size={64} />
+          )}
+          <Text style={[s.emptyTitle, { color: t.text }]}>{activeProject?.name || 'Fale com o agente'}</Text>
+          <Text style={[s.muted, { color: t.muted, textAlign: 'center', fontSize: 14, maxWidth: 300 }]}>
+            {activeProject
+              ? activeProject.description || activeProject.repo?.fullName || 'Conversa vinculada ao projeto.'
+              : 'Mesmo agente do WhatsApp, com as mesmas ferramentas, MCPs e memória. As respostas aparecem aqui ao vivo.'}
           </Text>
-          <View style={{ gap: 8, alignSelf: 'stretch', marginTop: 8 }}>
+          <View style={{ gap: 8, alignSelf: 'stretch', marginTop: 10 }}>
             {(activeProject
-              ? ['Explique a estrutura deste projeto', 'Verifique git status e pendências locais', 'Revise os arquivos principais e sugira melhorias']
-              : ['Quais MCPs você tem disponíveis agora?', 'Liste meus agendamentos', 'Quanto espaço em disco o container está usando?']
+              ? [
+                  'Explique a estrutura deste projeto',
+                  'Verifique git status e pendências locais',
+                  'Revise os arquivos principais e sugira melhorias',
+                ]
+              : [
+                  'Quais MCPs você tem disponíveis agora?',
+                  'Liste meus agendamentos',
+                  'Quanto espaço em disco o container está usando?',
+                ]
             ).map((sg) => (
-              <Pressable key={sg} style={({ pressed }) => [s.sug, pressed && { opacity: 0.7 }]} onPress={() => { setText(sg); composer.current?.focus(); }}>
-                <Text style={{ color: theme.text }}>{sg}</Text>
+              <Pressable
+                key={sg}
+                onPress={() => {
+                  glassHaptic.light();
+                  setText(sg);
+                  composer.current?.focus();
+                }}
+                style={({ pressed }) => ({
+                  opacity: pressed ? 0.78 : 1,
+                  transform: [{ scale: pressed ? 0.99 : 1 }],
+                })}
+              >
+                <GlassSurface isInteractive style={s.emptySug}>
+                  <Text style={{ color: t.text, fontSize: 14.5, fontWeight: '500', flex: 1 }}>{sg}</Text>
+                  <NativeIcon sf="arrow.up.right" fallback="arrow-forward" size={14} color={t.muted} />
+                </GlassSurface>
               </Pressable>
             ))}
           </View>
@@ -533,42 +1088,87 @@ function ChatInner() {
   );
 
   return (
-    <View style={s.root}>
+    <View style={[s.root, { backgroundColor: t.bg }]}>
       {header}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {msgSearchOpen ? (
-          <View style={s.searchBar}>
-            <Ionicons name="search" size={15} color={theme.muted} />
-            <TextInput autoFocus value={msgSearch} onChangeText={setMsgSearch} placeholder="Buscar nesta conversa" placeholderTextColor={theme.muted} style={{ flex: 1, color: theme.text, paddingVertical: 8 }} />
-            <IconBtn icon="close" label="Fechar busca" onPress={() => { setMsgSearchOpen(false); setMsgSearch(''); }} />
+          <View style={[s.searchBar, { backgroundColor: t.sunken, borderColor: t.border }]}>
+            <NativeIcon sf="magnifyingglass" fallback="search" size={15} color={t.muted} />
+            <TextInput
+              autoFocus
+              value={msgSearch}
+              onChangeText={setMsgSearch}
+              placeholder="Buscar nesta conversa"
+              placeholderTextColor={t.muted}
+              selectionColor={t.accent}
+              style={{ flex: 1, color: t.text, paddingVertical: 8, fontSize: 15 }}
+            />
+            <IconBtn
+              icon="close"
+              label="Fechar busca"
+              onPress={() => {
+                setMsgSearchOpen(false);
+                setMsgSearch('');
+              }}
+            />
           </View>
         ) : null}
+
         {runningTasks.length ? (
-          <View style={s.tasks}>
-            <Ionicons name="layers-outline" size={14} color={theme.accent} />
-            {runningTasks.map((t: any) => (
-              <View key={t.id} style={s.taskChip}>
-                <ActivityIndicator size="small" color={theme.accent} />
-                <Text style={{ color: theme.text, fontSize: 12, maxWidth: 160 }} numberOfLines={1}>{t.title}</Text>
-                <Pressable hitSlop={8} onPress={() => chatApi.stopTask(t.id).then(() => tasksL.reload()).catch((e) => toast(e.message, 'err'))}><Ionicons name="close" size={14} color={theme.muted} /></Pressable>
+          <View style={[s.tasks, { backgroundColor: t.card, borderColor: t.border }]}>
+            <NativeIcon sf="square.stack.3d.up" fallback="layers-outline" size={14} color={t.accent} />
+            {runningTasks.map((tk: any) => (
+              <View key={tk.id} style={[s.taskChip, { backgroundColor: t.sunken }]}>
+                <ActivityIndicator size="small" color={t.accent} />
+                <Text style={{ color: t.text, fontSize: 12, maxWidth: 160 }} numberOfLines={1}>
+                  {tk.title}
+                </Text>
+                <Pressable
+                  hitSlop={8}
+                  onPress={() =>
+                    chatApi
+                      .stopTask(tk.id)
+                      .then(() => tasksL.reload())
+                      .catch((e) => toast(e.message, 'err'))
+                  }
+                >
+                  <NativeIcon sf="xmark" fallback="close" size={12} color={t.muted} />
+                </Pressable>
               </View>
             ))}
           </View>
         ) : null}
-        {loadErr ? <Text style={s.err}>{loadErr}</Text> : null}
-        {!messages.length && !live ? emptyState : (
+
+        {loadErr ? <Text style={[s.err, { color: t.danger }]}>{loadErr}</Text> : null}
+
+        {!messages.length && !live ? (
+          emptyState
+        ) : (
           <FlatList
             ref={listRef}
             data={reversed}
             inverted
             keyExtractor={(m) => m.id}
             renderItem={({ item }) => (
-              <MessageItem m={item} chatId={current || ''} bot={botsById[item.bot || info?.bot || 'default'] || activeBot} botsById={botsById}
-                traceId={item.role === 'assistant' ? matchTrace(item, traces) : ''} retryText={retryTexts[item.id] ?? null} actions={actions} />
+              <MessageItem
+                m={item}
+                chatId={current || ''}
+                bot={botsById[item.bot || info?.bot || 'default'] || activeBot}
+                botsById={botsById}
+                traceId={item.role === 'assistant' ? matchTrace(item, traces) : ''}
+                retryText={retryTexts[item.id] ?? null}
+                actions={actions}
+              />
             )}
             ListHeaderComponent={listHeader}
-            ListFooterComponent={msgSearch && !shown.length ? <Text style={[s.muted, { textAlign: "center", marginVertical: 24 }]}>Nada encontrado.</Text> : undefined}
-            contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8 }}
+            ListFooterComponent={
+              msgSearch && !shown.length ? (
+                <Text style={[s.muted, { color: t.muted, textAlign: 'center', marginVertical: 24 }]}>
+                  Nada encontrado.
+                </Text>
+              ) : undefined
+            }
+            contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 10 }}
             keyboardDismissMode="interactive"
             keyboardShouldPersistTaps="handled"
             onScroll={onListScroll}
@@ -579,88 +1179,348 @@ function ChatInner() {
             removeClippedSubviews={Platform.OS === 'android'}
           />
         )}
+
         {!atBottom ? (
-          <Pressable style={s.toBottom} onPress={() => { listRef.current?.scrollToOffset({ offset: 0, animated: true }); setAtBottom(true); }} accessibilityLabel="Ir para o fim">
-            <Ionicons name="arrow-down" size={20} color={theme.text} />
+          <Pressable
+            style={({ pressed }) => [
+              s.toBottomWrap,
+              { opacity: pressed ? 0.8 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] },
+            ]}
+            onPress={() => {
+              glassHaptic.light();
+              listRef.current?.scrollToOffset({ offset: 0, animated: true });
+              setAtBottom(true);
+            }}
+            accessibilityLabel="Ir para o fim"
+          >
+            <GlassSurface isInteractive style={s.toBottom}>
+              <NativeIcon sf="arrow.down" fallback="arrow-down" size={18} color={t.text} weight="semibold" />
+            </GlassSurface>
           </Pressable>
         ) : null}
-        <View style={{ paddingBottom: 6 }}>
-          {queuedAhead > 0 ? <View style={{ alignItems: 'center' }}><Badge kind="warn">{queuedAhead} na fila aguardando</Badge></View> : null}
+
+        <View style={{ paddingBottom: Math.max(insets.bottom > 0 ? 4 : 8, 6) }}>
+          {queuedAhead > 0 ? (
+            <View style={{ alignItems: 'center', marginBottom: 4 }}>
+              <Badge kind="warn">{queuedAhead} na fila aguardando</Badge>
+            </View>
+          ) : null}
           {sessNote ? (
-            <View style={[s.sessNote, sessNote.live && { borderColor: theme.ok + '88' }]}>
-              <Ionicons name={sessNote.channel === 'whatsapp' ? 'logo-whatsapp' : 'paper-plane'} size={14} color={sessNote.channel === 'whatsapp' ? '#25d366' : '#2aabee'} />
-              <Text style={[s.muted, { flex: 1 }]}>
-                {sessNote.live ? `Sessão ao vivo do ${channelLabel(sessNote.channel)}: o que você enviar aqui entra na mesma conversa.` : `Histórico arquivado do ${channelLabel(sessNote.channel)}.`}
+            <View
+              style={[
+                s.sessNote,
+                {
+                  backgroundColor: t.card,
+                  borderColor: sessNote.live ? t.ok + '88' : t.border,
+                },
+              ]}
+            >
+              <NativeIcon
+                sf={sessNote.channel === 'whatsapp' ? 'message.fill' : 'paperplane.fill'}
+                fallback={sessNote.channel === 'whatsapp' ? 'logo-whatsapp' : 'paper-plane'}
+                size={14}
+                color={sessNote.channel === 'whatsapp' ? '#25d366' : '#2aabee'}
+              />
+              <Text style={[s.muted, { color: t.muted, flex: 1 }]}>
+                {sessNote.live
+                  ? `Sessão ao vivo do ${channelLabel(sessNote.channel)}: o que você enviar aqui entra na mesma conversa.`
+                  : `Histórico arquivado do ${channelLabel(sessNote.channel)}.`}
               </Text>
             </View>
           ) : null}
           {activeLimit ? (
-            <Pressable style={[s.sessNote, { borderColor: theme.danger + '88' }]} onPress={() => setLimitModal(activeLimit)}>
-              <Ionicons name="warning-outline" size={14} color={theme.danger} />
-              <Text style={[s.muted, { flex: 1, color: theme.danger }]}>Limite de uso do provedor atingido. Toque para detalhes.</Text>
+            <Pressable
+              style={[s.sessNote, { backgroundColor: t.card, borderColor: t.danger + '88' }]}
+              onPress={() => {
+                glassHaptic.light();
+                setLimitModal(activeLimit);
+              }}
+            >
+              <NativeIcon sf="exclamationmark.triangle" fallback="warning-outline" size={14} color={t.danger} />
+              <Text style={[s.muted, { flex: 1, color: t.danger }]}>
+                Limite de uso do provedor atingido. Toque para detalhes.
+              </Text>
             </Pressable>
           ) : null}
-          <Composer ref={composer} text={text} setText={setText} files={files} setFiles={setFiles}
-            onSend={() => { send(); }} onSendVoice={(v) => { send(v); }} onStop={stop}
-            sending={sending} running={Boolean(live)} bots={bots} skills={skillsL.data || []}
-            model={ml} autoOn={autoOn} limited={Boolean(activeLimit)} onModel={() => setShowModel(true)} />
+          <Composer
+            ref={composer}
+            text={text}
+            setText={setText}
+            files={files}
+            setFiles={setFiles}
+            onSend={() => {
+              send();
+            }}
+            onSendVoice={(v) => {
+              send(v);
+            }}
+            onStop={stop}
+            sending={sending}
+            running={Boolean(live)}
+            bots={bots}
+            skills={skillsL.data || []}
+            model={ml}
+            autoOn={autoOn}
+            limited={Boolean(activeLimit)}
+            onModel={() => setShowModel(true)}
+            placeholder={`Mensagem para ${activeBot?.name || 'Agent'}…`}
+          />
         </View>
       </KeyboardAvoidingView>
 
-      <ChatListSheet visible={showList} onClose={() => setShowList(false)} chats={webChats} current={current} bots={botsById} projects={projectsL.data || []}
-        loading={chats.loading} onRefresh={chats.reload} onSelect={select} onNew={(pid) => { setShowList(false); newChat(pid || ''); }}
-        onRename={(c) => { setShowList(false); setTimeout(() => setRenaming(c), 300); }} onDelete={remove} onTogglePin={togglePin} onToggleArchive={toggleArchive}
-        onMove={(c) => { setShowList(false); setTimeout(() => setMoveChat(c), 300); }} onClearAll={clearAll} />
-      <ModelPickerSheet visible={showModel} chat={info} providers={providers.data} usage={usage.data} bots={bots} onChange={change} onClose={() => setShowModel(false)}
-        autoMode={autoMode} onAutoMode={setAutoLock} autoBusy={autoBusy} lockHint={lockHint} />
-      <ActionMenu visible={showMore} title={info?.title || 'Conversa'} items={moreItems} onClose={() => setShowMore(false)} />
-      <ActionMenu visible={Boolean(menu)} title={menu?.title} items={menu?.items || []} onClose={() => setMenu(null)} />
-      <TextPromptSheet visible={Boolean(renaming)} title="Renomear conversa" label="Título" initial={renaming?.title || ''} onClose={() => setRenaming(null)}
+      <ChatListSheet
+        visible={showList}
+        onClose={() => setShowList(false)}
+        chats={webChats}
+        current={current}
+        bots={botsById}
+        projects={projectsL.data || []}
+        loading={chats.loading}
+        onRefresh={chats.reload}
+        onSelect={select}
+        onNew={(pid) => {
+          setShowList(false);
+          newChat(pid || '');
+        }}
+        onRename={(c) => {
+          setShowList(false);
+          setTimeout(() => setRenaming(c), 300);
+        }}
+        onDelete={remove}
+        onTogglePin={togglePin}
+        onToggleArchive={toggleArchive}
+        onMove={(c) => {
+          setShowList(false);
+          setTimeout(() => setMoveChat(c), 300);
+        }}
+        onClearAll={clearAll}
+      />
+      <ModelPickerSheet
+        visible={showModel}
+        chat={info}
+        providers={providers.data}
+        usage={usage.data}
+        bots={bots}
+        onChange={change}
+        onClose={() => setShowModel(false)}
+        autoMode={autoMode}
+        onAutoMode={setAutoLock}
+        autoBusy={autoBusy}
+        lockHint={lockHint}
+      />
+      <ActionMenu
+        visible={showMore}
+        title={info?.title || 'Conversa'}
+        items={moreItems}
+        onClose={() => setShowMore(false)}
+      />
+      <ActionMenu
+        visible={Boolean(menu)}
+        title={menu?.title}
+        items={menu?.items || []}
+        onClose={() => setMenu(null)}
+      />
+      <TextPromptSheet
+        visible={Boolean(renaming)}
+        title="Renomear conversa"
+        label="Título"
+        initial={renaming?.title || ''}
+        onClose={() => setRenaming(null)}
         onSubmit={async (v) => {
           if (!renaming) return;
-          try { const upd = await chatApi.patchChat(renaming.id, { title: v }); if (renaming.id === current) setChatInfo(upd); chats.reload(); setRenaming(null); }
-          catch (e: any) { toast(e.message, 'err'); }
-        }} />
-      <TextPromptSheet visible={Boolean(correctMsg)} title="Corrigir comportamento do bot" multiline okLabel="Salvar regra"
+          try {
+            const upd = await chatApi.patchChat(renaming.id, { title: v });
+            if (renaming.id === current) setChatInfo(upd);
+            chats.reload();
+            setRenaming(null);
+          } catch (e: any) {
+            toast(e.message, 'err');
+          }
+        }}
+      />
+      <TextPromptSheet
+        visible={Boolean(correctMsg)}
+        title="Corrigir comportamento do bot"
+        multiline
+        okLabel="Salvar regra"
         hint={`A regra será salva na memória do bot ${botsById[correctMsg?.bot || info?.bot || 'default']?.name || 'Agent'} e vale nas próximas conversas.`}
-        label="O que o bot deve fazer (ou nunca mais fazer)?" placeholder="Ex.: Nunca usar tabelas no WhatsApp; sempre resumir em até 3 tópicos."
+        label="O que o bot deve fazer (ou nunca mais fazer)?"
+        placeholder="Ex.: Nunca usar tabelas no WhatsApp; sempre resumir em até 3 tópicos."
         onClose={() => setCorrectMsg(null)}
         onSubmit={async (v) => {
           if (!correctMsg) return;
           try {
-            await chatApi.correctFeedback({ chatId: current, messageId: correctMsg.id, botId: correctMsg.bot || info?.bot || 'default', correction: v });
+            await chatApi.correctFeedback({
+              chatId: current,
+              messageId: correctMsg.id,
+              botId: correctMsg.bot || info?.bot || 'default',
+              correction: v,
+            });
             toast('Regra salva na memória do bot!');
-            setMessages((ms) => ms.map((x) => (x.id === correctMsg.id ? { ...x, corrected: true, correctionNote: v } : x)));
+            setMessages((ms) =>
+              ms.map((x) => (x.id === correctMsg.id ? { ...x, corrected: true, correctionNote: v } : x)),
+            );
             setCorrectMsg(null);
-          } catch (e: any) { toast(e.message || 'Erro ao salvar regra', 'err'); }
-        }} />
-      {capture ? <CaptureSheet kind={capture.kind} m={capture.m} chat={info} bots={bots} onClose={() => setCapture(null)} onOpen={(r) => router.push(r as any)} /> : null}
+          } catch (e: any) {
+            toast(e.message || 'Erro ao salvar regra', 'err');
+          }
+        }}
+      />
+      {capture ? (
+        <CaptureSheet
+          kind={capture.kind}
+          m={capture.m}
+          chat={info}
+          bots={bots}
+          onClose={() => setCapture(null)}
+          onOpen={(r) => router.push(r as any)}
+        />
+      ) : null}
       {selText ? <SelectTextSheet text={selText} onClose={() => setSelText('')} /> : null}
-      {current ? <ParallelTaskSheet visible={taskOpen} chatId={current} bots={bots} onClose={() => setTaskOpen(false)} onStarted={tasksL.reload} /> : null}
+      {current ? (
+        <ParallelTaskSheet
+          visible={taskOpen}
+          chatId={current}
+          bots={bots}
+          onClose={() => setTaskOpen(false)}
+          onStarted={tasksL.reload}
+        />
+      ) : null}
       <UndoSheet visible={undoOpen} onClose={() => setUndoOpen(false)} />
-      {moveChat ? <MoveProjectSheet chat={moveChat} projects={projectsL.data || []} onSelect={(pid, p) => moveToProject(moveChat, pid, p)} onClose={() => setMoveChat(null)} /> : null}
-      {limitModal ? <LimitSheet limit={limitModal} refreshing={refreshingLimit} onRefresh={refreshLimit} onClose={() => setLimitModal(null)}
-        onSwitch={() => { setLimitModal(null); setTimeout(() => setShowModel(true), 300); }} /> : null}
+      {moveChat ? (
+        <MoveProjectSheet
+          chat={moveChat}
+          projects={projectsL.data || []}
+          onSelect={(pid, p) => moveToProject(moveChat, pid, p)}
+          onClose={() => setMoveChat(null)}
+        />
+      ) : null}
+      {limitModal ? (
+        <LimitSheet
+          limit={limitModal}
+          refreshing={refreshingLimit}
+          onRefresh={refreshLimit}
+          onClose={() => setLimitModal(null)}
+          onSwitch={() => {
+            setLimitModal(null);
+            setTimeout(() => setShowModel(true), 300);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.bg },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingBottom: 8, backgroundColor: theme.card, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border },
-  headCenter: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headTitle: { color: theme.text, fontSize: 16, fontWeight: '800' },
-  headSub: { color: theme.muted, fontSize: 12 },
-  unreadDot: { position: 'absolute', top: 0, right: -2, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: theme.warn, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
-  muted: { color: theme.muted, fontSize: 12.5 },
-  err: { color: theme.danger, padding: 10, textAlign: 'center' },
+  root: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  circleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  pillWrap: { flex: 1, alignItems: 'center', minWidth: 0 },
+  botPill: {
+    minHeight: 38,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    maxWidth: '100%',
+    gap: 8,
+  },
+  statusDot: { width: 8, height: 8, borderRadius: 4 },
+  pillTxt: { flexShrink: 1, minWidth: 0 },
+  headTitle: { fontSize: 14, fontWeight: '600', letterSpacing: -0.2 },
+  headSub: { fontSize: 11 },
+  unreadDot: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  unreadText: { color: '#ffffff', fontSize: 10, fontWeight: '700' },
+  muted: { fontSize: 12.5, lineHeight: 17 },
+  err: { padding: 10, textAlign: 'center', fontSize: 13.5 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 },
-  emptyTitle: { color: theme.text, fontSize: 22, fontWeight: '800', textAlign: 'center' },
-  sug: { padding: 12, borderRadius: 14, backgroundColor: theme.card, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border, gap: 2 },
-  sugWrap: { gap: 6, marginLeft: 36 },
-  searchBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 10, marginTop: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: theme.cardAlt },
-  tasks: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginHorizontal: 10, marginTop: 8, padding: 8, borderRadius: 12, backgroundColor: theme.card },
-  taskChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: theme.cardAlt },
-  toBottom: { position: 'absolute', right: 16, bottom: 130, width: 40, height: 40, borderRadius: 20, backgroundColor: theme.cardAlt, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border, elevation: 4 },
-  sessNote: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 10, marginTop: 6, padding: 8, borderRadius: 12, backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border },
+  projBadge: {
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyTitle: { fontSize: 22, fontWeight: '700', textAlign: 'center', letterSpacing: -0.4 },
+  emptySug: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 13,
+    borderRadius: 18,
+  },
+  sugWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginLeft: 36 },
+  sugPill: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 18 },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 12,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  tasks: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    marginHorizontal: 12,
+    marginTop: 8,
+    padding: 8,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  taskChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  toBottomWrap: { position: 'absolute', right: 16, bottom: 92 },
+  toBottom: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sessNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 12,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
 });

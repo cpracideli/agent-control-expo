@@ -1,7 +1,6 @@
 // Folhas/modais do Computador: anotar tela, ensinar tarefa, linha do tempo, Local Bridge, mais ações e visualizador de imagem.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
@@ -9,11 +8,13 @@ import { Directory, File as FsFile, Paths } from 'expo-file-system';
 import { useRouter } from 'expo-router';
 import { WebView } from 'react-native-webview';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { theme } from '@/constants/theme';
+import { useTheme, type ThemeColors } from '@/constants/theme';
+import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
+import { Card } from '@/components/ui';
 import { authHeaders } from '@/lib/api';
 import { hashToRoute } from '@/lib/ops/nav';
 import { ago, dateTime, useAction, useLoad } from '@/lib/ops/util';
-import { Badge, Chip, Empty, ErrorLine, IconBtn, Label, MenuRow, Sheet, SmallBtn, confirmAsk, kitStyles, mono, useToast } from '@/components/ops/kit';
+import { Badge, Chip, Empty, ErrorLine, IconBtn, Label, MenuRow, Sheet, SmallBtn, confirmAsk, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import { T, computerApi, computerUrls, type Frame, type LocalDevice } from '@/lib/computer/api';
 
 // ---------- download autenticado ----------
@@ -42,15 +43,17 @@ export function ImageViewer({ uri, title, onClose }: { uri: string; title: strin
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent supportedOrientations={['portrait', 'landscape']}>
       <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.95)' }}>
-        <View style={[kitStyles.row, { paddingTop: insets.top + 8, paddingHorizontal: 12 }]}>
-          <Text style={{ color: '#fff', flex: 1, fontWeight: '700' }} numberOfLines={1}>{title}</Text>
-          {busy ? <ActivityIndicator color="#fff" /> : <IconBtn icon="share-outline" label="Compartilhar" color="#fff" onPress={share} />}
-          <IconBtn icon="close" label="Fechar" color="#fff" onPress={onClose} />
+        <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 12 }}>
+          <GlassSurface style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 999, paddingLeft: 16, paddingRight: 6, paddingVertical: 6 }}>
+            <Text style={{ color: '#ffffff', flex: 1, fontWeight: '600', fontSize: 15 }} numberOfLines={1}>{title}</Text>
+            {busy ? <ActivityIndicator color="#ffffff" /> : <IconBtn icon="share-outline" sf="square.and.arrow.up" label="Compartilhar" color="#ffffff" onPress={share} />}
+            <IconBtn icon="close" sf="xmark" label="Fechar" color="#ffffff" onPress={onClose} />
+          </GlassSurface>
         </View>
         {err ? <View style={{ padding: 12 }}><ErrorLine error={err} /></View> : null}
         <Pressable style={{ flex: 1, justifyContent: 'center' }} onPress={onClose}>
           <Image source={{ uri, headers: authHeaders() }} style={{ width: '100%', height: '85%' }} contentFit="contain" onLoadEnd={() => setLoading(false)} cachePolicy="none" />
-          {loading ? <ActivityIndicator style={StyleSheet.absoluteFill} color="#fff" /> : null}
+          {loading ? <ActivityIndicator style={StyleSheet.absoluteFill} color="#ffffff" /> : null}
         </Pressable>
       </View>
     </Modal>
@@ -58,8 +61,8 @@ export function ImageViewer({ uri, title, onClose }: { uri: string; title: strin
 }
 
 // ---------- anotar tela e enviar ao chat ----------
-const annotateHtml = (b64: string) => `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<style>html,body{margin:0;padding:0;background:#0b1020;overflow:hidden}#w{position:relative;touch-action:none;user-select:none;-webkit-user-select:none}img{width:100%;display:block;-webkit-user-drag:none}#r{position:absolute;border:2px solid #ff375f;background:rgba(255,55,95,.16);display:none;pointer-events:none}</style></head>
+const annotateHtml = (b64: string, bgColor: string) => `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>html,body{margin:0;padding:0;background:${bgColor};overflow:hidden}#w{position:relative;touch-action:none;user-select:none;-webkit-user-select:none}img{width:100%;display:block;-webkit-user-drag:none}#r{position:absolute;border:2px solid #ff375f;background:rgba(255,55,95,.16);display:none;pointer-events:none}</style></head>
 <body><div id="w"><img id="i" src="data:image/png;base64,${b64}"><div id="r"></div></div><script>
 var w=document.getElementById('w'),img=document.getElementById('i'),r=document.getElementById('r'),drag=null,rect=null;
 function post(o){window.ReactNativeWebView&&window.ReactNativeWebView.postMessage(JSON.stringify(o));}
@@ -77,6 +80,9 @@ post({type:'export',data:(c.toDataURL('image/png').split(',')[1]||'')});}catch(e
 </script></body></html>`;
 
 export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; onClose: () => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
+  const s = useMemo(() => makeStyles(t), [t]);
   const insets = useSafeAreaInsets();
   const toast = useToast();
   const router = useRouter();
@@ -109,7 +115,7 @@ export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; on
     return () => { alive = false; };
   }, []);
 
-  const html = useMemo(() => (b64 ? annotateHtml(b64) : ''), [b64]);
+  const html = useMemo(() => (b64 ? annotateHtml(b64, t.bg) : ''), [b64, t.bg]);
 
   const submit = () => {
     const targetId = chatId || webChats[0]?.id;
@@ -142,32 +148,32 @@ export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; on
   const imgW = width - 28;
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
-      <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={[s.mHead, { paddingTop: insets.top + 6 }]}>
+      <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={[s.mHead, { paddingTop: insets.top + 8 }]}>
           <Text style={s.mTitle} numberOfLines={1}>Anotar tela e enviar ao chat</Text>
-          <IconBtn icon="close" label="Fechar" onPress={onClose} />
+          <IconBtn icon="close" sf="xmark" label="Fechar" onPress={onClose} />
         </View>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 14, gap: 10, paddingBottom: insets.bottom + 24 }} scrollEnabled>
-          <Text style={kitStyles.muted}>Arraste sobre a captura para destacar a área desejada, adicione seu comentário e envie direto para o bot.</Text>
-          <View style={{ width: imgW, height: imgW * ratio, borderRadius: 10, overflow: 'hidden', borderWidth: 1, borderColor: theme.border, backgroundColor: theme.card }}>
+          <Text style={ops.muted}>Arraste sobre a captura para destacar a área desejada, adicione seu comentário e envie direto para o bot.</Text>
+          <View style={{ width: imgW, height: imgW * ratio, borderRadius: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: t.card }}>
             {html ? (
               <WebView ref={web} source={{ html }} originWhitelist={['*']} scrollEnabled={false} bounces={false} overScrollMode="never"
-                style={{ flex: 1, backgroundColor: theme.bg }} onMessage={(e) => onMessage(e.nativeEvent.data)} setBuiltInZoomControls={false} />
-            ) : loadErr ? <View style={{ padding: 12 }}><ErrorLine error={loadErr} /></View> : <ActivityIndicator style={{ flex: 1 }} color={theme.accent} />}
+                style={{ flex: 1, backgroundColor: t.bg }} onMessage={(e) => onMessage(e.nativeEvent.data)} setBuiltInZoomControls={false} />
+            ) : loadErr ? <View style={{ padding: 12 }}><ErrorLine error={loadErr} /></View> : <ActivityIndicator style={{ flex: 1 }} color={t.accent} />}
           </View>
-          {hasRect ? <SmallBtn icon="close-circle-outline" label="Limpar destaque" onPress={() => web.current?.injectJavaScript('window.__clear && window.__clear(); true;')} /> : null}
+          {hasRect ? <SmallBtn icon="close-circle-outline" sf="xmark.circle" label="Limpar destaque" onPress={() => web.current?.injectJavaScript('window.__clear && window.__clear(); true;')} /> : null}
           <Label>Enviar para conversa</Label>
-          {chats.loading ? <ActivityIndicator color={theme.accent} /> : !webChats.length ? <Text style={kitStyles.muted}>Crie uma conversa web primeiro.</Text> : (
+          {chats.loading ? <ActivityIndicator color={t.accent} /> : !webChats.length ? <Text style={ops.muted}>Crie uma conversa web primeiro.</Text> : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
               {webChats.map((c: any) => <Chip key={c.id} label={c.title || c.id} on={chatId === c.id} onPress={() => setChatId(c.id)} />)}
             </ScrollView>
           )}
           <Label>Instrução / comentário</Label>
-          <TextInput value={note} onChangeText={setNote} placeholder="Ex.: Clique neste botão ou corrija este valor" placeholderTextColor={theme.muted} style={kitStyles.input} multiline />
+          <TextInput value={note} onChangeText={setNote} placeholder="Ex.: Clique neste botão ou corrija este valor" placeholderTextColor={t.muted} style={ops.input} multiline />
           <ErrorLine error={sendErr} />
           <View style={[kitStyles.row, { justifyContent: 'flex-end' }]}>
             <SmallBtn label={T.cancel} onPress={onClose} />
-            <SmallBtn icon="send" label="Enviar anotação ao chat" variant="primary" busy={sending} disabled={!b64 || !webChats.length || !note.trim()} onPress={submit} />
+            <SmallBtn icon="send" sf="paperplane.fill" label="Enviar anotação ao chat" variant="primary" busy={sending} disabled={!b64 || !webChats.length || !note.trim()} onPress={submit} />
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -177,6 +183,8 @@ export function AnnotateModal({ currentUrl, onClose }: { currentUrl?: string; on
 
 // ---------- ensinar tarefa (criar skill) ----------
 export function TeachSheet({ currentUrl, onClose }: { currentUrl?: string; onClose: () => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const [name, setName] = useState('');
   const [goal, setGoal] = useState('');
@@ -189,17 +197,17 @@ export function TeachSheet({ currentUrl, onClose }: { currentUrl?: string; onClo
   };
   return (
     <Sheet visible title={T.teachTitle} onClose={onClose} full>
-      <Text style={kitStyles.muted}>{T.teachIntro}</Text>
+      <Text style={ops.muted}>{T.teachIntro}</Text>
       <Label>{T.skName}</Label>
-      <TextInput value={name} onChangeText={setName} autoFocus placeholder={T.teachNamePh} placeholderTextColor={theme.muted} style={kitStyles.input} />
+      <TextInput value={name} onChangeText={setName} autoFocus placeholder={T.teachNamePh} placeholderTextColor={t.muted} style={ops.input} />
       <Label>{T.skDesc}</Label>
-      <TextInput value={goal} onChangeText={setGoal} placeholder={T.teachGoalPh} placeholderTextColor={theme.muted} style={kitStyles.input} />
+      <TextInput value={goal} onChangeText={setGoal} placeholder={T.teachGoalPh} placeholderTextColor={t.muted} style={ops.input} />
       <Label>{T.skInstructions}</Label>
-      <TextInput value={steps} onChangeText={setSteps} multiline style={[kitStyles.input, { minHeight: 180, textAlignVertical: 'top' }]} />
-      <Text style={kitStyles.muted}>{T.teachStepsHint}</Text>
+      <TextInput value={steps} onChangeText={setSteps} multiline style={[ops.input, { minHeight: 180, textAlignVertical: 'top' }]} />
+      <Text style={ops.muted}>{T.teachStepsHint}</Text>
       <View style={[kitStyles.row, { justifyContent: 'flex-end' }]}>
         <SmallBtn label={T.cancel} onPress={onClose} />
-        <SmallBtn icon="school-outline" label={T.teachSave} variant="primary" busy={busy === 'teach'} disabled={!name.trim() || !steps.trim()} onPress={save} />
+        <SmallBtn icon="school-outline" sf="graduationcap" label={T.teachSave} variant="primary" busy={busy === 'teach'} disabled={!name.trim() || !steps.trim()} onPress={save} />
       </View>
     </Sheet>
   );
@@ -207,18 +215,26 @@ export function TeachSheet({ currentUrl, onClose }: { currentUrl?: string; onClo
 
 // ---------- linha do tempo ----------
 export function TimelineSheet({ frames, running, busy, onCapture, onOpen, onClose }: { frames: Frame[]; running: boolean; busy: string; onCapture: () => void; onOpen: (f: Frame) => void; onClose: () => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
+  const s = useMemo(() => makeStyles(t), [t]);
   const { width } = useWindowDimensions();
-  const colW = (width - 28 - 10) / 2;
+  const colW = (width - 32 - 10) / 2;
   return (
     <Sheet visible title={`Linha do tempo (${frames.length})`} onClose={onClose} full>
-      {running ? <SmallBtn icon="camera-outline" label="Capturar agora" busy={busy === 'cap'} onPress={onCapture} /> : null}
-      {!frames.length ? <Text style={kitStyles.muted}>Os snapshots automáticos aparecem aqui conforme o bot navega, faz login ou pede ajuda.</Text> : (
+      {running ? <SmallBtn icon="camera-outline" sf="camera" label="Capturar agora" busy={busy === 'cap'} onPress={onCapture} /> : null}
+      {!frames.length ? <Text style={ops.muted}>Os snapshots automáticos aparecem aqui conforme o bot navega, faz login ou pede ajuda.</Text> : (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {frames.slice(0, 12).map((fr) => (
-            <Pressable key={fr.id} onPress={() => onOpen(fr)} style={({ pressed }) => [s.frame, { width: colW, opacity: pressed ? 0.7 : 1 }]} accessibilityLabel={fr.label}>
-              <Image source={{ uri: computerUrls.frame(fr.id), headers: authHeaders() }} style={{ width: '100%', aspectRatio: 1.6, borderRadius: 8, backgroundColor: theme.bg }} contentFit="cover" recyclingKey={fr.id} />
-              <Text style={{ color: theme.text, fontWeight: '700', fontSize: 12.5 }} numberOfLines={1}>{fr.label}</Text>
-              <Text style={kitStyles.muted}>{ago(fr.at)}</Text>
+            <Pressable
+              key={fr.id}
+              onPress={() => { haptic.selection(); onOpen(fr); }}
+              style={({ pressed }) => [s.frame, { width: colW, opacity: pressed ? 0.72 : 1 }]}
+              accessibilityLabel={fr.label}
+            >
+              <Image source={{ uri: computerUrls.frame(fr.id), headers: authHeaders() }} style={{ width: '100%', aspectRatio: 1.6, borderRadius: 10, backgroundColor: t.sunken }} contentFit="cover" recyclingKey={fr.id} />
+              <Text style={{ color: t.text, fontWeight: '600', fontSize: 12.5 }} numberOfLines={1}>{fr.label}</Text>
+              <Text style={ops.muted}>{ago(fr.at)}</Text>
             </Pressable>
           ))}
         </View>
@@ -229,6 +245,8 @@ export function TimelineSheet({ frames, running, busy, onCapture, onOpen, onClos
 
 // ---------- Local Bridge (meus computadores) ----------
 export function LocalBridgePanel({ onCount }: { onCount?: (c: { total: number; online: number }) => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const devs = useLoad(() => computerApi.localDevices(), [], 10000);
   const [name, setName] = useState('');
@@ -257,39 +275,39 @@ export function LocalBridgePanel({ onCount }: { onCount?: (c: { total: number; o
   };
 
   return (
-    <View style={{ gap: 10 }}>
-      <Text style={kitStyles.muted}>Conecte seu Mac, Linux ou Windows pessoal (estilo OpenAI Dots) para os bots acessarem arquivos locais ou abrirem sites no seu navegador pessoal. Conexão revogável a qualquer momento.</Text>
+    <View style={{ gap: 12 }}>
+      <Text style={ops.muted}>Conecte seu Mac, Linux ou Windows pessoal (estilo OpenAI Dots) para os bots acessarem arquivos locais ou abrirem sites no seu navegador pessoal. Conexão revogável a qualquer momento.</Text>
       <View style={kitStyles.row}>
-        <TextInput value={name} onChangeText={setName} placeholder="Nome do computador (ex.: Meu MacBook Pro)" placeholderTextColor={theme.muted} style={[kitStyles.input, { flex: 1 }]} onSubmitEditing={pair} returnKeyType="done" />
-        <SmallBtn icon="add" label="Parear" variant="primary" busy={busy === 'pair'} onPress={pair} />
+        <TextInput value={name} onChangeText={setName} placeholder="Nome do computador (ex.: Meu MacBook Pro)" placeholderTextColor={t.muted} style={[ops.input, { flex: 1 }]} onSubmitEditing={pair} returnKeyType="done" />
+        <SmallBtn icon="add" sf="plus" label="Parear" variant="primary" busy={busy === 'pair'} onPress={pair} />
       </View>
       {paired ? (
-        <View style={[kitStyles.card, { borderColor: theme.accent + '66' }]}>
-          <Text style={{ color: theme.text, fontWeight: '700' }}>Token gerado para “{paired.name}” (mostrado uma única vez)</Text>
-          <Text style={[kitStyles.pre]} selectable numberOfLines={2}>node local-bridge-agent.mjs</Text>
+        <Card style={{ borderColor: t.accent + '66' }}>
+          <Text style={{ color: t.text, fontWeight: '700' }}>Token gerado para “{paired.name}” (mostrado uma única vez)</Text>
+          <Text style={ops.pre} selectable numberOfLines={2}>node local-bridge-agent.mjs</Text>
           <View style={kitStyles.wrap}>
-            <SmallBtn icon="download-outline" label="Baixar local-bridge-agent.mjs" busy={busy === 'dl'} onPress={download} />
-            <SmallBtn icon="copy-outline" label="Copiar token" onPress={() => Clipboard.setStringAsync(paired.token).then(() => toast('Token copiado'))} />
+            <SmallBtn icon="download-outline" sf="arrow.down.circle" label="Baixar local-bridge-agent.mjs" busy={busy === 'dl'} onPress={download} />
+            <SmallBtn icon="copy-outline" sf="doc.on.doc" label="Copiar token" onPress={() => Clipboard.setStringAsync(paired.token).then(() => toast('Token copiado'))} />
           </View>
-          <Text style={kitStyles.muted}>Baixe o script acima (Node 22+, zero dependências), envie para o seu Mac/PC (AirDrop, e-mail…) e rode no terminal. O status muda para Online na hora.</Text>
-        </View>
+          <Text style={ops.muted}>Baixe o script acima (Node 22+, zero dependências), envie para o seu Mac/PC (AirDrop, e-mail…) e rode no terminal. O status muda para Online na hora.</Text>
+        </Card>
       ) : null}
       <ErrorLine error={devs.error} onRetry={() => devs.reload()} />
-      {!devs.loading && !list.length ? <Text style={kitStyles.muted}>Nenhum computador local pareado ainda.</Text> : null}
+      {!devs.loading && !list.length ? <Text style={ops.muted}>Nenhum computador local pareado ainda.</Text> : null}
       {list.map((d) => (
-        <View key={d.id} style={[kitStyles.card, { backgroundColor: theme.cardAlt }]}>
+        <Card key={d.id}>
           <View style={kitStyles.wrap}>
-            <Ionicons name="laptop-outline" size={15} color={theme.muted} />
-            <Text style={{ color: theme.text, fontWeight: '700' }}>{d.name}</Text>
+            <NativeIcon sf="laptopcomputer" fallback="laptop-outline" size={16} color={t.muted} />
+            <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }}>{d.name}</Text>
             <Badge kind={d.online ? 'ok' : 'muted'} small>{d.online ? 'Online' : 'Offline'}</Badge>
             {d.os ? <Badge small>{d.os}</Badge> : null}
           </View>
-          <Text style={kitStyles.muted}>{d.cwd ? d.cwd + ' · ' : ''}{d.lastSeen ? 'visto há ' + ago(d.lastSeen) : 'nunca conectou'}</Text>
+          <Text style={ops.muted}>{d.cwd ? d.cwd + ' · ' : ''}{d.lastSeen ? 'visto há ' + ago(d.lastSeen) : 'nunca conectou'}</Text>
           <View style={kitStyles.wrap}>
-            {d.online ? <SmallBtn icon="refresh" label="Testar" busy={busy === 'ping' + d.id} onPress={() => test(d)} /> : null}
-            <SmallBtn icon="trash-outline" label="Revogar" variant="danger" busy={busy === 'rev' + d.id} onPress={() => revoke(d)} />
+            {d.online ? <SmallBtn icon="refresh" sf="arrow.clockwise" label="Testar" busy={busy === 'ping' + d.id} onPress={() => test(d)} /> : null}
+            <SmallBtn icon="trash-outline" sf="trash" label="Revogar" variant="danger" busy={busy === 'rev' + d.id} onPress={() => revoke(d)} />
           </View>
-        </View>
+        </Card>
       ))}
     </View>
   );
@@ -297,13 +315,15 @@ export function LocalBridgePanel({ onCount }: { onCount?: (c: { total: number; o
 
 // ---------- detalhes ----------
 export function DetailsCard({ display, cdpUrl }: { display?: string; cdpUrl?: string }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   return (
-    <View style={kitStyles.card}>
-      <Text style={{ color: theme.text, fontWeight: '800' }}>{T.details}</Text>
-      {display ? <View style={kitStyles.row}><Text style={[kitStyles.muted, { width: 64 }]}>Display</Text><Text style={{ color: theme.text, fontFamily: mono, fontSize: 12.5 }} selectable>{display}</Text></View> : null}
-      {cdpUrl ? <View style={kitStyles.row}><Text style={[kitStyles.muted, { width: 64 }]}>CDP</Text><Text style={{ color: theme.text, fontFamily: mono, fontSize: 12.5, flex: 1 }} selectable>{cdpUrl}</Text></View> : null}
-      <Text style={kitStyles.muted}>{T.profileHint}</Text>
-    </View>
+    <Card>
+      <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }}>{T.details}</Text>
+      {display ? <View style={kitStyles.row}><Text style={[ops.muted, { width: 64 }]}>Display</Text><Text style={{ color: t.text, fontFamily: mono, fontSize: 12.5 }} selectable>{display}</Text></View> : null}
+      {cdpUrl ? <View style={kitStyles.row}><Text style={[ops.muted, { width: 64 }]}>CDP</Text><Text style={{ color: t.text, fontFamily: mono, fontSize: 12.5, flex: 1 }} selectable>{cdpUrl}</Text></View> : null}
+      <Text style={ops.muted}>{T.profileHint}</Text>
+    </Card>
   );
 }
 
@@ -312,10 +332,22 @@ export function MoreSheet({ running, cursorEnabled, busy, onToggleCursor, onAnno
   running: boolean; cursorEnabled: boolean; busy: string; onToggleCursor: () => void; onAnnotate: () => void; onTeach: () => void;
   onScreenshot: () => void; onReconnect: () => void; onStop: () => void; onStart: () => void; onClose: () => void;
 }) {
+  const t = useTheme();
   return (
     <Sheet visible title="Mais ações" onClose={onClose}>
-      <MenuRow icon="navigate-outline" label={T.cursor} sub="Mostra onde o bot está clicando" onPress={onToggleCursor}
-        right={<View style={[s.sw, cursorEnabled && s.swOn]}><View style={[s.swKnob, cursorEnabled && { alignSelf: 'flex-end' }]} /></View>} />
+      <MenuRow
+        icon="navigate-outline"
+        label={T.cursor}
+        sub="Mostra onde o bot está clicando"
+        onPress={onToggleCursor}
+        right={
+          <Switch
+            value={cursorEnabled}
+            onValueChange={() => { haptic.selection(); onToggleCursor(); }}
+            trackColor={{ false: t.sunken, true: t.ok }}
+          />
+        }
+      />
       {running ? (
         <>
           <MenuRow icon="brush-outline" label="Anotar tela e enviar ao chat" onPress={onAnnotate} />
@@ -335,7 +367,7 @@ export function EmptyOff({ busy, onStart }: { busy: string; onStart: () => void 
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 18 }}>
       <Empty icon="desktop-outline" tone="muted" title={T.offTitle} text={T.offHint}>
-        <View style={{ marginTop: 6 }}><SmallBtn icon="play" label={T.start} variant="primary" busy={busy === 'start'} onPress={onStart} /></View>
+        <View style={{ marginTop: 6 }}><SmallBtn icon="play" sf="play.fill" label={T.start} variant="primary" busy={busy === 'start'} onPress={onStart} /></View>
       </Empty>
     </View>
   );
@@ -343,11 +375,25 @@ export function EmptyOff({ busy, onStart }: { busy: string; onStart: () => void 
 
 export const frameTitle = (f: Frame) => f.label + ' · ' + dateTime(f.at);
 
-const s = StyleSheet.create({
-  mHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border, backgroundColor: theme.card },
-  mTitle: { flex: 1, color: theme.text, fontSize: 17, fontWeight: '800' },
-  frame: { gap: 4, backgroundColor: theme.cardAlt, borderRadius: 12, padding: 6 },
-  sw: { width: 40, height: 24, borderRadius: 12, backgroundColor: theme.border, padding: 2, justifyContent: 'center' },
-  swOn: { backgroundColor: theme.ok },
-  swKnob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' },
-});
+const makeStyles = (t: ThemeColors) =>
+  StyleSheet.create({
+    mHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 16,
+      paddingBottom: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: t.sep,
+      backgroundColor: t.card,
+    },
+    mTitle: { flex: 1, color: t.text, fontSize: 17, fontWeight: '700', letterSpacing: -0.2 },
+    frame: {
+      gap: 4,
+      backgroundColor: t.card,
+      borderRadius: 16,
+      padding: 8,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: t.border,
+    },
+  });

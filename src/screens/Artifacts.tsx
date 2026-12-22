@@ -1,17 +1,18 @@
 // Artefatos: arquivos, imagens, áudios e documentos das conversas — filtros, busca, resumo de armazenamento, prévia,
 // player de áudio, compartilhar/baixar (expo-file-system + expo-sharing), abrir com app do sistema, anotar imagem,
 // abrir a conversa de origem, remover um / remover todos (ou os filtrados).
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
-import { theme } from '@/constants/theme';
+import { useTheme, type ThemeColors } from '@/constants/theme';
+import { GlassSurface, NativeIcon } from '@/components/glass';
+import { Card, SegmentedControl } from '@/components/ui';
 import { authHeaders } from '@/lib/api';
 import { artifactFileUrl, artifactsApi, downloadArtifact, fmtBytes, kindOf, type Artifact } from '@/lib/artifacts/api';
 import { ago, useAction, useLoad } from '@/lib/ops/util';
-import { Chip, Empty, ErrorLine, IconBtn, MenuRow, Sheet, Skeleton, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, useToast } from '@/components/ops/kit';
+import { Empty, ErrorLine, IconBtn, MenuRow, Sheet, Skeleton, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
 import ArtifactAudio from '@/components/artifacts/ArtifactAudio';
 import ArtifactViewer from '@/components/artifacts/ArtifactViewer';
 import AnnotateSheet from '@/components/artifacts/AnnotateSheet';
@@ -20,10 +21,18 @@ export default function ArtifactsScreen() {
   return <ToastHost><Inner /></ToastHost>;
 }
 
-const FILTERS: [string, string][] = [['all', 'Todos'], ['image', 'Imagens'], ['audio', 'Áudios'], ['doc', 'Arquivos']];
+const FILTER_OPTIONS = [
+  { value: 'all', label: 'Todos' },
+  { value: 'image', label: 'Imagens' },
+  { value: 'audio', label: 'Áudios' },
+  { value: 'doc', label: 'Arquivos' },
+];
 const PAGE = 30;
 
 function Inner() {
+  const t = useTheme();
+  const ops = useOpsStyles();
+  const s = useMemo(() => makeStyles(t), [t]);
   const toast = useToast();
   const router = useRouter();
   const arts = useLoad(() => artifactsApi.list(), [], 30000);
@@ -90,60 +99,71 @@ function Inner() {
   const renderItem = ({ item: a }: { item: Artifact }) => {
     const k = kindOf(a);
     const icon = k === 'image' ? 'image-outline' : k === 'audio' ? 'musical-notes-outline' : 'document-text-outline';
+    const sf = k === 'audio' && playing !== a.name ? 'play.fill' : k === 'image' ? 'photo' : k === 'audio' ? 'music.note' : 'doc.text';
     return (
-      <View style={s.card}>
+      <Card style={{ padding: 14, gap: 10 }}>
         {k === 'image' ? (
-          <Pressable onPress={() => setViewing(a)} accessibilityLabel={'Ver ' + a.origName}>
+          <Pressable onPress={() => { haptic('select'); setViewing(a); }} accessibilityLabel={'Ver ' + a.origName}>
             <Image source={{ uri: artifactFileUrl(a.name), headers: authHeaders() }} style={s.thumb} contentFit="cover" transition={120} recyclingKey={a.name} />
           </Pressable>
         ) : null}
         {k === 'audio' && playing === a.name ? <ArtifactAudio name={a.name} onClose={() => setPlaying('')} /> : null}
-        <Pressable style={kitStyles.row} onPress={() => (k === 'audio' ? setPlaying(a.name) : setViewing(a))}>
+        <Pressable style={kitStyles.row} onPress={() => { haptic('select'); if (k === 'audio') setPlaying(a.name); else setViewing(a); }}>
           <View style={s.ic}>
-            <Ionicons name={k === 'audio' && playing !== a.name ? 'play' : icon} size={17} color={theme.accent} />
+            <NativeIcon sf={sf} fallback={k === 'audio' && playing !== a.name ? 'play' : icon} size={17} color={t.accent} weight="semibold" />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={s.title} numberOfLines={1}>{a.origName}</Text>
-            <Text style={kitStyles.muted} numberOfLines={1}>{[a.chatTitle || a.source, fmtBytes(a.size), a.created ? ago(a.created) : ''].filter(Boolean).join(' · ')}</Text>
+            <Text style={ops.muted} numberOfLines={1}>{[a.chatTitle || a.source, fmtBytes(a.size), a.created ? ago(a.created) : ''].filter(Boolean).join(' · ')}</Text>
           </View>
         </Pressable>
         <View style={kitStyles.row}>
-          {a.chatId?.startsWith('web:') ? <SmallBtn icon="chatbubble-outline" label="Ver conversa" onPress={() => openChat(a)} /> : null}
+          {a.chatId?.startsWith('web:') ? <SmallBtn icon="chatbubble-outline" sf="bubble.left" label="Ver conversa" onPress={() => openChat(a)} /> : null}
           <View style={{ flex: 1 }} />
-          {k === 'image' ? <IconBtn icon="brush-outline" label="Anotar" color={theme.muted} onPress={() => setAnnotating(a)} /> : null}
-          {k !== 'image' ? <IconBtn icon="eye-outline" label="Abrir" color={theme.muted} onPress={() => (k === 'audio' ? openWith(a) : setViewing(a))} /> : null}
-          <IconBtn icon="share-outline" label="Compartilhar / baixar" color={theme.muted} disabled={busy === 'share' + a.name} onPress={() => share(a)} />
-          <IconBtn icon="trash-outline" label="Remover" color={theme.danger} disabled={busy === 'd' + a.name} onPress={() => remove(a)} />
+          {k === 'image' ? <IconBtn icon="brush-outline" sf="pencil.tip" label="Anotar" color={t.muted} onPress={() => setAnnotating(a)} /> : null}
+          {k !== 'image' ? <IconBtn icon="eye-outline" sf="eye" label="Abrir" color={t.muted} onPress={() => (k === 'audio' ? openWith(a) : setViewing(a))} /> : null}
+          <IconBtn icon="share-outline" sf="square.and.arrow.up" label="Compartilhar / baixar" color={t.muted} disabled={busy === 'share' + a.name} onPress={() => share(a)} />
+          <IconBtn icon="trash-outline" sf="trash" label="Remover" color={t.danger} disabled={busy === 'd' + a.name} onPress={() => remove(a)} />
         </View>
-      </View>
+      </Card>
     );
   };
 
   const header = (
-    <View style={{ gap: 10, paddingBottom: 6 }}>
+    <View style={{ gap: 12, paddingBottom: 6 }}>
       <View style={kitStyles.row}>
-        <Ionicons name="folder-open-outline" size={18} color={theme.accent} />
-        <Text style={{ color: theme.text, fontSize: 17, fontWeight: '800', flex: 1 }}>Artefatos ({list.length})</Text>
-        {list.length > 0 ? <IconBtn icon="ellipsis-horizontal" label="Mais ações" onPress={() => setMenuOpen(true)} /> : null}
+        <NativeIcon sf="folder.fill" fallback="folder-open-outline" size={20} color={t.accent} weight="semibold" />
+        <Text style={{ color: t.text, fontSize: 20, fontWeight: '700', letterSpacing: -0.3, flex: 1 }}>Artefatos ({list.length})</Text>
+        {list.length > 0 ? <IconBtn icon="ellipsis-horizontal" sf="ellipsis" label="Mais ações" onPress={() => setMenuOpen(true)} /> : null}
       </View>
-      <Text style={kitStyles.muted}>Todos os arquivos, imagens, áudios e documentos enviados ou gerados nas conversas.</Text>
+      <Text style={ops.muted}>Todos os arquivos, imagens, áudios e documentos enviados ou gerados nas conversas.</Text>
       <ErrorLine error={arts.error} onRetry={() => arts.reload()} />
-      <View style={s.search}>
-        <Ionicons name="search" size={16} color={theme.muted} />
-        <TextInput style={{ flex: 1, color: theme.text, fontSize: 15, paddingVertical: 9 }} value={q} onChangeText={(v) => { setQ(v); setLimit(PAGE); }}
-          placeholder="Filtrar" placeholderTextColor={theme.muted} returnKeyType="search" autoCorrect={false} autoCapitalize="none" />
-        {q ? <IconBtn icon="close-circle" size={18} color={theme.muted} label="Limpar busca" onPress={() => setQ('')} /> : null}
-      </View>
-      <View style={kitStyles.wrap}>
-        {FILTERS.map(([k, l]) => <Chip key={k} label={l} on={filter === k} onPress={() => { setFilter(k); setLimit(PAGE); }} />)}
-      </View>
-      {arts.data ? <Text style={kitStyles.muted}>{summary}</Text> : null}
+      <GlassSurface style={s.search}>
+        <NativeIcon sf="magnifyingglass" fallback="search" size={16} color={t.muted} />
+        <TextInput
+          style={{ flex: 1, color: t.text, fontSize: 15, paddingVertical: 10 }}
+          value={q}
+          onChangeText={(v) => { setQ(v); setLimit(PAGE); }}
+          placeholder="Filtrar"
+          placeholderTextColor={t.muted}
+          returnKeyType="search"
+          autoCorrect={false}
+          autoCapitalize="none"
+        />
+        {q ? <IconBtn icon="close-circle" sf="xmark.circle.fill" size={17} color={t.muted} label="Limpar busca" onPress={() => setQ('')} /> : null}
+      </GlassSurface>
+      <SegmentedControl
+        value={filter}
+        onChange={(v) => { setFilter(v); setLimit(PAGE); }}
+        options={FILTER_OPTIONS}
+      />
+      {arts.data ? <Text style={ops.muted}>{summary}</Text> : null}
       {!arts.data && arts.loading ? <Skeleton rows={4} height={80} /> : null}
     </View>
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
       <FlatList
         data={vis}
         keyExtractor={(a) => a.name}
@@ -151,14 +171,14 @@ function Inner() {
         ListHeaderComponent={header}
         ListEmptyComponent={arts.data ? <Empty icon="folder-open-outline" tone="muted" title="Nenhum artefato encontrado." /> : undefined}
         ListFooterComponent={list.length > limit ? <SmallBtn block label={`Ver mais (${list.length - limit})`} onPress={() => setLimit((n) => n + PAGE)} /> : undefined}
-        contentContainerStyle={{ padding: 14, gap: 10, paddingBottom: 60 }}
+        contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 64 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        refreshControl={<RefreshControl refreshing={arts.refreshing} onRefresh={() => arts.refresh()} tintColor={theme.accent} />}
+        refreshControl={<RefreshControl refreshing={arts.refreshing} onRefresh={() => arts.refresh()} tintColor={t.accent} colors={[t.accent]} />}
       />
 
       <Sheet visible={menuOpen} title="Mais ações" onClose={() => setMenuOpen(false)}>
-        <Text style={kitStyles.muted}>{summary}</Text>
+        <Text style={ops.muted}>{summary}</Text>
         <MenuRow danger icon="trash-outline" label={isFiltered ? 'Remover filtrados' : 'Remover todos'}
           sub={`${list.length} arquivo(s) · ${fmtBytes(filteredBytes)}`} disabled={busy === 'delAll'} onPress={removeAll} />
       </Sheet>
@@ -172,10 +192,16 @@ function Inner() {
   );
 }
 
-const s = StyleSheet.create({
-  card: { padding: 12, gap: 10, borderRadius: 16, backgroundColor: theme.card, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  thumb: { width: '100%', height: 190, borderRadius: 12, backgroundColor: theme.cardAlt },
-  ic: { width: 34, height: 34, borderRadius: 10, backgroundColor: theme.accent + '22', alignItems: 'center', justifyContent: 'center' },
-  title: { color: theme.text, fontSize: 15, fontWeight: '700' },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: theme.card, borderRadius: 12, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-});
+const makeStyles = (t: ThemeColors) =>
+  StyleSheet.create({
+    thumb: { width: '100%', height: 190, borderRadius: 14, backgroundColor: t.sunken },
+    ic: { width: 38, height: 38, borderRadius: 11, backgroundColor: t.accent + '1f', alignItems: 'center', justifyContent: 'center' },
+    title: { color: t.text, fontSize: 15.5, fontWeight: '600', letterSpacing: -0.15 },
+    search: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      borderRadius: 999,
+      paddingHorizontal: 14,
+    },
+  });

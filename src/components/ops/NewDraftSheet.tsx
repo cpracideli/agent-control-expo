@@ -1,11 +1,20 @@
 import React, { useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
-import { theme } from '@/constants/theme';
+import { Text, View } from 'react-native';
+import { Input, SegmentedControl } from '@/components/ui';
 import { ops } from '@/lib/ops/bridge';
-import { Chip, Label, Sheet, SmallBtn, kitStyles, useToast } from './kit';
+import { Label, Sheet, SmallBtn, kitStyles, useOpsStyles, useToast } from './kit';
 import DateTimeField from './DateTimeField';
 
-export default function NewDraftSheet({ visible, onClose, onSaved }: { visible: boolean; onClose: () => void; onSaved: () => void }) {
+export default function NewDraftSheet({
+  visible,
+  onClose,
+  onSaved,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const opsStyles = useOpsStyles();
   const toast = useToast();
   const [channel, setChannel] = useState<'whatsapp' | 'email'>('whatsapp');
   const [to, setTo] = useState('');
@@ -13,34 +22,76 @@ export default function NewDraftSheet({ visible, onClose, onSaved }: { visible: 
   const [body, setBody] = useState('');
   const [sched, setSched] = useState('');
   const [busy, setBusy] = useState(false);
+
   const save = async () => {
     setBusy(true);
     try {
-      await ops.addDraft({ channel, to: to.trim(), subject: subject.trim(), body: body.trim(), scheduledAt: sched || '' });
+      await ops.addDraft({
+        channel,
+        to: to.trim(),
+        subject: subject.trim(),
+        body: body.trim(),
+        scheduledAt: sched || '',
+      });
       toast('Rascunho criado');
-      setTo(''); setSubject(''); setBody(''); setSched('');
-      onSaved(); onClose();
-    } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
+      setTo('');
+      setSubject('');
+      setBody('');
+      setSched('');
+      onSaved();
+      onClose();
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
     <Sheet visible={visible} title="Novo rascunho" onClose={onClose}>
       <Label>Canal</Label>
-      <View style={kitStyles.row}>
-        <Chip label="WhatsApp" on={channel === 'whatsapp'} onPress={() => setChannel('whatsapp')} />
-        <Chip label="E-mail (AgentMail)" on={channel === 'email'} onPress={() => setChannel('email')} />
-      </View>
+      <SegmentedControl
+        options={[
+          { value: 'whatsapp', label: 'WhatsApp' },
+          { value: 'email', label: 'E-mail (AgentMail)' },
+        ]}
+        value={channel}
+        onChange={setChannel}
+      />
       <Label>{channel === 'whatsapp' ? 'Número / destinatário' : 'E-mail destinatário'}</Label>
-      <TextInput style={kitStyles.input} value={to} onChangeText={setTo} autoCapitalize="none" keyboardType={channel === 'email' ? 'email-address' : 'phone-pad'}
-        placeholder={channel === 'whatsapp' ? '5511999998888' : 'alguem@empresa.com'} placeholderTextColor={theme.muted} />
-      {channel === 'email' ? <><Label>Assunto</Label><TextInput style={kitStyles.input} value={subject} onChangeText={setSubject} placeholder="Assunto do e-mail" placeholderTextColor={theme.muted} /></> : null}
+      <Input
+        value={to}
+        onChangeText={setTo}
+        autoCapitalize="none"
+        keyboardType={channel === 'email' ? 'email-address' : 'phone-pad'}
+        placeholder={channel === 'whatsapp' ? '5511999998888' : 'alguem@empresa.com'}
+      />
+      {channel === 'email' ? (
+        <>
+          <Label>Assunto</Label>
+          <Input value={subject} onChangeText={setSubject} placeholder="Assunto do e-mail" />
+        </>
+      ) : null}
       <Label>Mensagem</Label>
-      <TextInput style={[kitStyles.input, { minHeight: 100, textAlignVertical: 'top' }]} value={body} onChangeText={setBody} multiline placeholder="Texto do rascunho…" placeholderTextColor={theme.muted} />
+      <Input
+        style={{ minHeight: 100, textAlignVertical: 'top' }}
+        value={body}
+        onChangeText={setBody}
+        multiline
+        placeholder="Texto do rascunho…"
+      />
       <Label>Agendar envio (opcional)</Label>
       <DateTimeField value={sched} onChange={setSched} />
-      <Text style={kitStyles.muted}>Nada é enviado agora: o rascunho fica aguardando sua aprovação.</Text>
-      <View style={[kitStyles.row, { justifyContent: 'flex-end' }]}>
+      <Text style={opsStyles.muted}>Nada é enviado agora: o rascunho fica aguardando sua aprovação.</Text>
+      <View style={[kitStyles.row, { justifyContent: 'flex-end', marginTop: 4 }]}>
         <SmallBtn label="Cancelar" onPress={onClose} />
-        <SmallBtn variant="primary" label="Salvar rascunho" busy={busy} disabled={!to.trim() || !body.trim()} onPress={save} />
+        <SmallBtn
+          variant="primary"
+          label="Salvar rascunho"
+          busy={busy}
+          disabled={!to.trim() || !body.trim()}
+          onPress={save}
+        />
       </View>
     </Sheet>
   );

@@ -1,14 +1,18 @@
 // Aba ai-memory: projetos, páginas (filtro por grupo + busca), leitura, edição, criação, exclusão e sugestão.
 import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { theme } from '@/constants/theme';
-import { Badge, Chip, ErrorLine, MenuRow, Sheet, SmallBtn, confirmAsk, kitStyles, useToast } from '@/components/ops/kit';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { useTheme } from '@/constants/theme';
+import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
+import { SectionHeader } from '@/components/ui';
+import { Badge, Chip, ErrorLine, MenuRow, Sheet, SmallBtn, confirmAsk, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
 import { ago, dateTime, useLoad } from '@/lib/ops/util';
 import { GROUP_LABEL, Group, KIND_GROUP, SuggestItem, memApi } from '@/lib/memory/api';
-import { Code, Editor, SearchBox, SuggestSheet, Viewer, s } from './parts';
+import { Code, Editor, SearchBox, SuggestSheet, Viewer, useMemoryPartStyles } from './parts';
 
 export default function AiMemory({ link, onLinkDone }: { link: { project?: string; path?: string } | null; onLinkDone: () => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
+  const s = useMemoryPartStyles();
   const toast = useToast();
   const projects = useLoad(() => memApi.projects(), []);
   const [project, setProject] = useState('workspace');
@@ -63,11 +67,21 @@ export default function AiMemory({ link, onLinkDone }: { link: { project?: strin
   const header = (
     <View style={{ gap: 10, paddingBottom: 4 }}>
       <View style={kitStyles.row}>
-        <Pressable onPress={() => setPickProject(true)} accessibilityLabel="Projeto"
-          style={({ pressed }) => [kitStyles.row, { flex: 1, backgroundColor: theme.cardAlt, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, opacity: pressed ? 0.7 : 1 }]}>
-          <Ionicons name="folder-outline" size={16} color={theme.muted} />
-          <Text style={{ color: theme.text, flex: 1, fontSize: 15 }} numberOfLines={1}>{project}</Text>
-          <Ionicons name="chevron-down" size={16} color={theme.muted} />
+        <Pressable
+          onPress={() => {
+            haptic.selection();
+            setPickProject(true);
+          }}
+          accessibilityLabel="Projeto"
+          style={({ pressed }) => [{ flex: 1, opacity: pressed ? 0.75 : 1 }]}
+        >
+          <GlassSurface isInteractive style={localStyles.projectPicker}>
+            <NativeIcon sf="folder" fallback="folder-outline" size={16} color={t.accent} weight="semibold" />
+            <Text style={{ color: t.text, flex: 1, fontSize: 15, fontWeight: '500' }} numberOfLines={1}>
+              {project}
+            </Text>
+            <NativeIcon sf="chevron.down" fallback="chevron-down" size={14} color={t.muted} weight="semibold" />
+          </GlassSurface>
         </Pressable>
         <SmallBtn variant="primary" icon="add" label="Nova" onPress={() => setEditing({ exists: false, path: 'notes/', title: '', kind: 'fact', tags: '', body: '' })} />
       </View>
@@ -78,6 +92,7 @@ export default function AiMemory({ link, onLinkDone }: { link: { project?: strin
       </View>
       <SearchBox value={q} onChange={setQ} />
       <ErrorLine error={pages.error || projects.error} onRetry={() => { projects.reload(); pages.reload(); }} />
+      {list.length > 0 ? <SectionHeader first title={`Páginas (${list.length})`} /> : null}
     </View>
   );
 
@@ -88,34 +103,56 @@ export default function AiMemory({ link, onLinkDone }: { link: { project?: strin
         keyExtractor={(p) => p.path}
         ListHeaderComponent={header}
         renderItem={({ item: p }) => (
-          <Pressable onPress={() => openPage(p.path)} style={({ pressed }) => [s.row, pressed && { opacity: 0.7 }]}>
-            <View style={{ flex: 1, gap: 2 }}>
+          <Pressable
+            onPress={() => {
+              haptic.selection();
+              openPage(p.path);
+            }}
+            style={({ pressed }) => [s.row, pressed && { opacity: 0.72 }]}
+          >
+            <View style={{ flex: 1, gap: 3 }}>
               <View style={kitStyles.row}>
-                {p.pinned ? <Ionicons name="pin" size={13} color={theme.warn} /> : null}
+                {p.pinned ? <NativeIcon sf="pin.fill" fallback="pin" size={13} color={t.warn} /> : null}
                 <Text style={s.title} numberOfLines={1}>{p.title}</Text>
               </View>
-              <Text style={kitStyles.muted} numberOfLines={1}>{p.path} · há {ago(p.updated_at)}</Text>
+              <Text style={ops.muted} numberOfLines={1}>{p.path} · há {ago(p.updated_at)}</Text>
             </View>
             {p.kind ? <Badge>{p.kind}</Badge> : null}
+            <NativeIcon sf="chevron.right" fallback="chevron-forward" size={13} color={t.muted} weight="semibold" />
           </Pressable>
         )}
-        ListEmptyComponent={pages.data ? <Text style={[kitStyles.muted, { textAlign: 'center', marginTop: 20 }]}>Nada por aqui.</Text> : undefined}
-        contentContainerStyle={{ padding: 14, gap: 8, paddingBottom: 60 }}
-        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        ListEmptyComponent={pages.data ? <Text style={[ops.muted, { textAlign: 'center', marginTop: 20 }]}>Nada por aqui.</Text> : undefined}
+        contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 60 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         initialNumToRender={20}
-        refreshControl={<RefreshControl refreshing={pages.refreshing} onRefresh={() => { projects.reload(); pages.refresh(); }} tintColor={theme.accent} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={pages.refreshing}
+            onRefresh={() => { projects.reload(); pages.refresh(); }}
+            tintColor={t.accent}
+            colors={[t.accent]}
+          />
+        }
       />
 
       <Sheet visible={pickProject} title="Projeto" onClose={() => setPickProject(false)}>
         <View style={{ gap: 6 }}>
           {projList.map((p) => (
-            <MenuRow key={p.project_id || p.project_name} label={p.project_name + (p.page_count != null ? ` (${p.page_count})` : '')}
-              on={p.project_name === project} onPress={() => { setPickProject(false); setProject(p.project_name); setOpen(null); }} />
+            <MenuRow
+              key={p.project_id || p.project_name}
+              label={p.project_name + (p.page_count != null ? ` (${p.page_count})` : '')}
+              on={p.project_name === project}
+              onPress={() => { setPickProject(false); setProject(p.project_name); setOpen(null); }}
+            />
           ))}
         </View>
       </Sheet>
 
-      <Viewer visible={Boolean(open) && !editing && !suggesting} title={pg?.title || open?.path || ''} body={pg ? pg.body_markdown || '' : null}
+      <Viewer
+        visible={Boolean(open) && !editing && !suggesting}
+        title={pg?.title || open?.path || ''}
+        body={pg ? pg.body_markdown || '' : null}
         meta={pg ? (
           <>
             <Code>{pg.path}</Code>
@@ -124,16 +161,28 @@ export default function AiMemory({ link, onLinkDone }: { link: { project?: strin
               {pg.tier ? <Badge>{pg.tier}</Badge> : null}
               {pg.pinned ? <Badge kind="ok">pinned</Badge> : null}
             </View>
-            {pg.frontmatter?.tags?.length ? <Text style={kitStyles.muted}>#{pg.frontmatter.tags.join(' #')}</Text> : null}
-            <Text style={kitStyles.muted}>Atualizada em {dateTime(pg.updated_at)}</Text>
+            {pg.frontmatter?.tags?.length ? <Text style={ops.muted}>#{pg.frontmatter.tags.join(' #')}</Text> : null}
+            <Text style={ops.muted}>Atualizada em {dateTime(pg.updated_at)}</Text>
           </>
         ) : undefined}
         onSuggest={pg ? () => setSuggesting({ source: 'ai-memory', label: pg.title, ref: `${project} / ${pg.path}`, content: pg.body_markdown || '' }) : undefined}
         onEdit={pg ? () => setEditing({ exists: true, path: pg.path, title: pg.title, kind: pg.kind, tier: pg.tier, pinned: pg.pinned, tags: (pg.frontmatter?.tags || []).join(', '), body: pg.body_markdown || '' }) : undefined}
         onDelete={pg ? () => del(pg) : undefined}
-        onClose={() => setOpen(null)} />
+        onClose={() => setOpen(null)}
+      />
       {editing ? <Editor initial={editing} onSave={save} onClose={() => setEditing(null)} /> : null}
       {suggesting ? <SuggestSheet item={suggesting} onClose={() => setSuggesting(null)} /> : null}
     </>
   );
 }
+
+const localStyles = StyleSheet.create({
+  projectPicker: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+});

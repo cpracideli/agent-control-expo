@@ -3,11 +3,12 @@
 // escopo de conversa (agregado) x processamento, SSE /bridge/traces/events, detalhe de span em folha inferior.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { theme } from '@/constants/theme';
-import { Badge, Chip, Empty, ErrorLine, IconBtn, MenuRow, Sheet, Skeleton, SmallBtn, confirmAsk, haptic, mono, useToast } from '@/components/ops/kit';
+import { useTheme } from '@/constants/theme';
+import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
+import { Card, SegmentedControl } from '@/components/ui';
+import { Badge, Chip, Empty, ErrorLine, IconBtn, MenuRow, Sheet, Skeleton, SmallBtn, confirmAsk, mono, useToast } from '@/components/ops/kit';
 import BotAvatar from '@/components/ops/BotAvatar';
 import { SseState, openTraceEvents, tracesApi } from '@/lib/command/api';
 import type { TraceRoute } from '@/lib/command/route';
@@ -23,6 +24,16 @@ import { SpanDetailContent, ToolGroupDetailContent } from './SpanDetail';
 const COMPACT_KEY = 'acp_trace_graph_compact';
 const WIDE = 900;
 
+const VIEW_OPTIONS: { value: 'graph' | 'waterfall'; label: string }[] = [
+  { value: 'graph', label: 'Grafo' },
+  { value: 'waterfall', label: 'Waterfall' },
+];
+
+const SCOPE_OPTIONS: { value: 'chat' | 'run'; label: string }[] = [
+  { value: 'chat', label: 'Conversa' },
+  { value: 'run', label: 'Processamento' },
+];
+
 type Props = {
   bots: any[];
   chatId: string;
@@ -34,6 +45,7 @@ type Props = {
 };
 
 export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTraceId = '', focusBotId = '', onRouteChange, onRunningCountChange }: Props) {
+  const t = useTheme();
   const router = useRouter();
   const toast = useToast();
   const { width } = useWindowDimensions();
@@ -68,7 +80,7 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
 
   const selectedIdRef = useRef(selectedId); selectedIdRef.current = selectedId;
   const chatIdRef = useRef(chatId); chatIdRef.current = chatId;
-  const traceIdsRef = useRef(new Set<string>()); traceIdsRef.current = new Set(traces.map((t) => t.id));
+  const traceIdsRef = useRef(new Set<string>()); traceIdsRef.current = new Set(traces.map((tr) => tr.id));
   const detailsByIdRef = useRef(detailsById); detailsByIdRef.current = detailsById;
   const focusAppliedRef = useRef('');
 
@@ -76,9 +88,9 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
   useEffect(() => { const sub = AppState.addEventListener('change', (st) => setAppActive(st === 'active')); return () => sub.remove(); }, []);
 
   const botMap = useMemo(() => new Map<string, any>((Array.isArray(bots) ? bots : []).map((b) => [b.id, b])), [bots]);
-  const runningCount = useMemo(() => traces.filter((t) => t.status === 'running').length, [traces]);
-  const errorCount = useMemo(() => traces.filter((t) => t.status === 'error').length, [traces]);
-  const finishedCount = useMemo(() => traces.filter((t) => t.status !== 'running').length, [traces]);
+  const runningCount = useMemo(() => traces.filter((tr) => tr.status === 'running').length, [traces]);
+  const errorCount = useMemo(() => traces.filter((tr) => tr.status === 'error').length, [traces]);
+  const finishedCount = useMemo(() => traces.filter((tr) => tr.status !== 'running').length, [traces]);
 
   useEffect(() => { onRunningCountChange?.(runningCount); }, [runningCount, onRunningCountChange]);
 
@@ -122,8 +134,8 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
   // Foco automático no trace de um bot (vindo de "Hoje")
   useEffect(() => {
     if (isChatMode || !focusBotId || focusAppliedRef.current === focusBotId || !traces.length) return;
-    const match = traces.find((t) => t.status === 'running' && (t.bot === focusBotId || t.bots?.includes(focusBotId)))
-      || traces.find((t) => t.bot === focusBotId || t.bots?.includes(focusBotId));
+    const match = traces.find((tr) => tr.status === 'running' && (tr.bot === focusBotId || tr.bots?.includes(focusBotId)))
+      || traces.find((tr) => tr.bot === focusBotId || tr.bots?.includes(focusBotId));
     if (match) {
       focusAppliedRef.current = focusBotId;
       setSelectedId(match.id);
@@ -162,7 +174,7 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
       if (ev.type === 'hello') {
         setSseState('live'); setLoading(false); setLoadError('');
         if (Array.isArray(ev.traces)) {
-          const incoming = chatIdRef.current ? ev.traces.filter((t: any) => t.chatId === chatIdRef.current) : ev.traces;
+          const incoming = chatIdRef.current ? ev.traces.filter((tr: any) => tr.chatId === chatIdRef.current) : ev.traces;
           if (incoming.length || !chatIdRef.current) setTraces((cur) => mergeTraceList(cur, incoming));
         }
         return;
@@ -181,14 +193,14 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
       }
       if (ev.type === 'span_start' && ev.traceId && ev.span) {
         if (chatIdRef.current && !traceIdsRef.current.has(ev.traceId)) return;
-        setTraces((cur) => cur.map((t) => {
-          if (t.id !== ev.traceId) return t;
-          const nextBots = ev.span.bot && !(t.bots || []).includes(ev.span.bot) ? [...(t.bots || []), ev.span.bot] : t.bots;
+        setTraces((cur) => cur.map((tr) => {
+          if (tr.id !== ev.traceId) return tr;
+          const nextBots = ev.span.bot && !(tr.bots || []).includes(ev.span.bot) ? [...(tr.bots || []), ev.span.bot] : tr.bots;
           return {
-            ...t,
-            spanCount: (t.spanCount || 0) + 1,
-            toolCount: ev.span.kind === 'tool' ? (t.toolCount || 0) + 1 : (t.toolCount || 0),
-            delegationCount: ev.span.kind === 'delegation' ? (t.delegationCount || 0) + 1 : (t.delegationCount || 0),
+            ...tr,
+            spanCount: (tr.spanCount || 0) + 1,
+            toolCount: ev.span.kind === 'tool' ? (tr.toolCount || 0) + 1 : (tr.toolCount || 0),
+            delegationCount: ev.span.kind === 'delegation' ? (tr.delegationCount || 0) + 1 : (tr.delegationCount || 0),
             bots: nextBots,
           };
         }));
@@ -210,7 +222,7 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
         return;
       }
       if (ev.type === 'traces_clear') {
-        setTraces((cur) => cur.filter((t) => t.status === 'running'));
+        setTraces((cur) => cur.filter((tr) => tr.status === 'running'));
         setDetailsById((prev) => {
           const next: Record<string, any> = {};
           for (const [k, v] of Object.entries(prev)) if (v?.status === 'running') next[k] = v;
@@ -248,14 +260,14 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
 
   // Escopo conversa: carrega detalhes de até 30 processamentos em lotes de 6.
   const convTraceKey = useMemo(
-    () => (isChatMode && effectiveScope === 'chat' ? traces.slice(0, 30).map((t) => `${t.id}:${t.status}`).join('|') : ''),
+    () => (isChatMode && effectiveScope === 'chat' ? traces.slice(0, 30).map((tr) => `${tr.id}:${tr.status}`).join('|') : ''),
     [isChatMode, effectiveScope, traces],
   );
   useEffect(() => {
     if (!isChatMode || effectiveScope !== 'chat' || !traces.length) return undefined;
-    const targets = traces.slice(0, 30).filter((t) => {
-      const ex = detailsByIdRef.current[t.id];
-      return !ex || ex.status === 'running' || (t.status !== 'running' && ex.status !== t.status);
+    const targets = traces.slice(0, 30).filter((tr) => {
+      const ex = detailsByIdRef.current[tr.id];
+      return !ex || ex.status === 'running' || (tr.status !== 'running' && ex.status !== tr.status);
     });
     if (!targets.length) return undefined;
     let cancelled = false;
@@ -264,7 +276,7 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
       for (let i = 0; i < targets.length; i += 6) {
         if (cancelled) return;
         const batch = targets.slice(i, i + 6);
-        const results = await Promise.allSettled(batch.map((t) => tracesApi.get(t.id)));
+        const results = await Promise.allSettled(batch.map((tr) => tracesApi.get(tr.id)));
         if (cancelled) return;
         const updates: Record<string, any> = {};
         results.forEach((r, idx) => { if (r.status === 'fulfilled' && r.value?.id) updates[batch[idx].id] = r.value; });
@@ -296,7 +308,7 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
   const goChat = () => (isChatMode ? openWebChat(chatId) : router.push('/chat' as any));
 
   const selectTrace = (id: string) => {
-    haptic('select');
+    haptic.selection();
     setSelectedId(id); setSelectedSpanId(null);
     updateRoute({ chatId, scope: 'run', traceId: id });
   };
@@ -317,7 +329,7 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
     setClearing(true);
     try {
       await tracesApi.clear();
-      setTraces((cur) => cur.filter((t) => t.status === 'running'));
+      setTraces((cur) => cur.filter((tr) => tr.status === 'running'));
       setDetailsById({});
       if (detail && detail.status !== 'running') {
         setSelectedId(''); setDetail(null); setSelectedSpanId(null);
@@ -331,27 +343,27 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
 
   const filteredTraces = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return traces.filter((t) => {
-      if (filter === 'running' && t.status !== 'running') return false;
-      if (filter === 'error' && t.status !== 'error') return false;
+    return traces.filter((tr) => {
+      if (filter === 'running' && tr.status !== 'running') return false;
+      if (filter === 'error' && tr.status !== 'error') return false;
       if (!q) return true;
-      const hay = [t.id, t.bot, t.botName, t.prompt, t.chatTitle, t.provider, t.model, t.error, t.source, ...(t.bots || []), ...(t.files || [])].join(' ').toLowerCase();
+      const hay = [tr.id, tr.bot, tr.botName, tr.prompt, tr.chatTitle, tr.provider, tr.model, tr.error, tr.source, ...(tr.bots || []), ...(tr.files || [])].join(' ').toLowerCase();
       return hay.includes(q);
     });
   }, [traces, filter, query]);
 
   const chatTitleResolved = useMemo(
-    () => traces.find((t) => t.chatTitle)?.chatTitle || chatTitleHint || (chatId ? chatId.replace(/^web:/, '') : ''),
+    () => traces.find((tr) => tr.chatTitle)?.chatTitle || chatTitleHint || (chatId ? chatId.replace(/^web:/, '') : ''),
     [traces, chatTitleHint, chatId],
   );
   const orderedRuns = useMemo(() => [...traces].sort((a, b) => (Number(a.startedAt) || 0) - (Number(b.startedAt) || 0)), [traces]);
-  const runNumberById = useMemo(() => { const m = new Map<string, number>(); orderedRuns.forEach((t, i) => m.set(t.id, i + 1)); return m; }, [orderedRuns]);
+  const runNumberById = useMemo(() => { const m = new Map<string, number>(); orderedRuns.forEach((tr, i) => m.set(tr.id, i + 1)); return m; }, [orderedRuns]);
 
   const aggregate = useMemo(
     () => (isChatMode && effectiveScope === 'chat' ? buildConversationAggregate(traces, detailsById, now, chatTitleResolved) : null),
     [isChatMode, effectiveScope, traces, detailsById, now, chatTitleResolved],
   );
-  const activeSummary = useMemo(() => traces.find((t) => t.id === selectedId) || null, [traces, selectedId]);
+  const activeSummary = useMemo(() => traces.find((tr) => tr.id === selectedId) || null, [traces, selectedId]);
   const activeTrace = detail && detail.id === selectedId ? detail : activeSummary;
   const activeSpans: any[] = useMemo(() => (Array.isArray(activeTrace?.spans) ? activeTrace.spans : []), [activeTrace]);
   const activeEdges: any[] = useMemo(() => (Array.isArray(activeTrace?.edges) ? activeTrace.edges : []), [activeTrace]);
@@ -389,7 +401,7 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
   }, [selectedSpanId, effectiveScope, aggregate, activeSpans, activeTrace, temporalSpans]);
 
   const sseLabel = sseState === 'live' ? 'Ao vivo' : sseState === 'reconnecting' ? 'Reconectando…' : sseState === 'offline' ? 'Offline' : 'Conectando…';
-  const sseColor = sseState === 'live' ? theme.ok : sseState === 'offline' ? theme.danger : theme.warn;
+  const sseColor = sseState === 'live' ? t.ok : sseState === 'offline' ? t.danger : t.warn;
 
   const handleManualRefresh = async () => {
     setRefreshing(true);
@@ -404,55 +416,59 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
     await p;
     setRefreshing(false);
   };
-  const refreshCtl = <RefreshControl refreshing={refreshing} onRefresh={handleManualRefresh} tintColor={theme.accent} />;
+  const refreshCtl = <RefreshControl refreshing={refreshing} onRefresh={handleManualRefresh} tintColor={t.accent} colors={[t.accent]} />;
 
   const showList = effectiveScope === 'run' && (wide || (!selectedId && !isChatMode));
   const showCanvas = effectiveScope === 'chat' || wide || Boolean(selectedId) || isChatMode;
-  const pickerIdx = orderedRuns.findIndex((t) => t.id === selectedId);
+  const pickerIdx = orderedRuns.findIndex((tr) => tr.id === selectedId);
 
   // ---------- partes ----------
   const topbar = (
     <View style={s.topbar}>
-      <View style={[s.sse, { borderColor: sseColor + '66' }]}>
+      <GlassSurface style={[s.sse, { borderColor: sseColor + '55' }]}>
         <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: sseColor }} />
         <Text style={{ color: sseColor, fontSize: 12, fontWeight: '700' }}>{sseLabel}</Text>
-      </View>
-      <IconBtn icon="refresh" size={18} label="Atualizar traces" onPress={handleManualRefresh} />
-      {!isChatMode ? <IconBtn icon="trash-outline" size={18} label="Limpar traces finalizados" disabled={clearing || finishedCount === 0} onPress={clearFinished} /> : null}
+      </GlassSurface>
+      <IconBtn icon="refresh" size={17} label="Atualizar traces" onPress={handleManualRefresh} />
+      {!isChatMode ? <IconBtn icon="trash-outline" size={17} label="Limpar traces finalizados" disabled={clearing || finishedCount === 0} onPress={clearFinished} /> : null}
       <View style={{ flex: 1 }} />
       {showCanvas ? (
-        <View style={s.seg}>
-          <SegBtn icon="git-network-outline" label="Grafo" on={viewMode === 'graph'} onPress={() => setViewMode('graph')} />
-          <SegBtn icon="options-outline" label="Waterfall" on={viewMode === 'waterfall'} onPress={() => setViewMode('waterfall')} />
-        </View>
+        <SegmentedControl
+          options={VIEW_OPTIONS}
+          value={viewMode}
+          onChange={setViewMode}
+          style={{ width: 176 }}
+        />
       ) : null}
     </View>
   );
 
   const chatBar = isChatMode ? (
-    <View style={s.chatBar}>
+    <Card style={s.chatBar}>
       <View style={[s.row, { gap: 8 }]}>
-        <SmallBtn icon="chevron-back" label="Voltar ao chat" onPress={() => openWebChat(chatId)} disabled={!chatId.startsWith('web:')} />
-        <Ionicons name="chatbubble-outline" size={14} color={theme.muted} />
-        <Text style={[s.title, { flex: 1 }]} numberOfLines={1}>{chatTitleResolved}</Text>
+        <SmallBtn icon="chevron-back" sf="chevron.left" label="Voltar ao chat" onPress={() => openWebChat(chatId)} disabled={!chatId.startsWith('web:')} />
+        <NativeIcon sf="bubble.left" fallback="chatbubble-outline" size={14} color={t.muted} />
+        <Text style={[s.title, { color: t.text, flex: 1 }]} numberOfLines={1}>{chatTitleResolved}</Text>
         <Badge kind="muted">{traces.length} {traces.length === 1 ? 'proc.' : 'procs.'}</Badge>
       </View>
       <View style={[s.row, { gap: 8 }]}>
-        <View style={[s.seg, { flex: 1 }]}>
-          <SegBtn icon="layers-outline" label="Conversa" on={effectiveScope === 'chat'} onPress={() => switchScope('chat')} grow />
-          <SegBtn icon="flash-outline" label="Processamento" on={effectiveScope === 'run'} onPress={() => switchScope('run')} grow />
-        </View>
+        <SegmentedControl
+          options={SCOPE_OPTIONS}
+          value={effectiveScope}
+          onChange={switchScope}
+          style={{ flex: 1 }}
+        />
         <SmallBtn label="Todos" onPress={() => updateRoute({ chatId: '', scope: 'run', traceId: '' })} />
       </View>
-    </View>
+    </Card>
   ) : null;
 
   const banners = (
     <>
       {sseState === 'reconnecting' ? (
-        <View style={s.warnBanner}>
-          <Text style={{ color: theme.warn, flex: 1, fontSize: 13 }}>Conexão ao vivo interrompida — reconectando…</Text>
-          <Pressable onPress={handleManualRefresh} hitSlop={8}><Text style={{ color: theme.accent, fontWeight: '700' }}>Atualizar agora</Text></Pressable>
+        <View style={[s.warnBanner, { backgroundColor: t.warn + '1a', borderColor: t.warn + '55' }]}>
+          <Text style={{ color: t.warn, flex: 1, fontSize: 13, fontWeight: '500' }}>Conexão ao vivo interrompida — reconectando…</Text>
+          <Pressable onPress={handleManualRefresh} hitSlop={8}><Text style={{ color: t.accent, fontWeight: '700' }}>Atualizar agora</Text></Pressable>
         </View>
       ) : null}
       {loadError || sseState === 'offline' ? (
@@ -464,13 +480,27 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
   );
 
   const listPane = (
-    <View style={[{ flex: 1 }, wide && { maxWidth: 360, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: theme.border }]}>
+    <View style={[{ flex: 1 }, wide && { maxWidth: 360, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: t.border }]}>
       <View style={{ padding: 12, gap: 8 }}>
-        <View style={s.search}>
-          <Ionicons name="search" size={15} color={theme.muted} />
-          <TextInput value={query} onChangeText={setQuery} placeholder="Bot, prompt, tool, erro…" placeholderTextColor={theme.muted}
-            style={s.searchInput} autoCapitalize="none" autoCorrect={false} returnKeyType="search" accessibilityLabel="Filtrar traces" />
-          {query ? <Pressable hitSlop={8} onPress={() => setQuery('')} accessibilityLabel="Limpar busca"><Ionicons name="close-circle" size={16} color={theme.muted} /></Pressable> : null}
+        <View style={[s.search, { backgroundColor: t.sunken }]}>
+          <NativeIcon sf="magnifyingglass" fallback="search" size={15} color={t.muted} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Bot, prompt, tool, erro…"
+            placeholderTextColor={t.muted}
+            selectionColor={t.accent}
+            style={[s.searchInput, { color: t.text }]}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            accessibilityLabel="Filtrar traces"
+          />
+          {query ? (
+            <Pressable hitSlop={8} onPress={() => setQuery('')} accessibilityLabel="Limpar busca">
+              <NativeIcon sf="xmark.circle.fill" fallback="close-circle" size={16} color={t.muted} />
+            </Pressable>
+          ) : null}
         </View>
         <View style={[s.row, { gap: 6 }]}>
           <Chip label="Todos" on={filter === 'all'} onPress={() => setFilter('all')} />
@@ -483,7 +513,7 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
       ) : (
         <FlatList
           data={filteredTraces}
-          keyExtractor={(t) => t.id}
+          keyExtractor={(tr) => tr.id}
           refreshControl={refreshCtl}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
@@ -507,20 +537,31 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
             const costStr = formatCost(tr.cost);
             if (costStr) metaParts.push(costStr);
             return (
-              <Pressable onPress={() => selectTrace(tr.id)} accessibilityState={{ selected: sel }}
-                style={({ pressed }) => [s.item, sel && { borderColor: theme.accent }, isErr && { backgroundColor: theme.danger + '12' }, { opacity: pressed ? 0.7 : 1 }]}>
-                <View style={[s.row, { gap: 7 }]}>
-                  <StatusDot status={tr.status || 'done'} />
-                  {runIdx ? <Text style={s.idx}>#{runIdx}</Text> : null}
-                  <BotAvatar bot={botObj} size={20} />
-                  <Text style={[s.title, { flex: 1, fontSize: 14 }]} numberOfLines={1}>{tr.botName || botObj.name}</Text>
-                  <Text style={s.meta}>{formatRelTime(tr.startedAt, now)}</Text>
-                </View>
-                <Text style={{ color: theme.text, fontSize: 13.5 }} numberOfLines={2}>{traceTitle(tr)}</Text>
-                <View style={[s.row, { gap: 6 }]}>
-                  <Text style={[s.meta, { fontFamily: mono, flex: 1 }]} numberOfLines={1}>{metaParts.join(' · ')}</Text>
-                  {isErr ? <Ionicons name="warning-outline" size={13} color={theme.danger} accessibilityLabel="Trace com erro" /> : null}
-                </View>
+              <Pressable
+                onPress={() => selectTrace(tr.id)}
+                accessibilityState={{ selected: sel }}
+                style={({ pressed }) => ({ opacity: pressed ? 0.74 : 1 })}
+              >
+                <Card
+                  style={[
+                    s.item,
+                    sel && { borderColor: t.accent, borderWidth: 1.5 },
+                    isErr && { backgroundColor: t.danger + '12' },
+                  ]}
+                >
+                  <View style={[s.row, { gap: 7 }]}>
+                    <StatusDot status={tr.status || 'done'} />
+                    {runIdx ? <Text style={[s.idx, { color: t.muted }]}>#{runIdx}</Text> : null}
+                    <BotAvatar bot={botObj} size={20} />
+                    <Text style={[s.title, { color: t.text, flex: 1, fontSize: 14 }]} numberOfLines={1}>{tr.botName || botObj.name}</Text>
+                    <Text style={[s.meta, { color: t.muted }]}>{formatRelTime(tr.startedAt, now)}</Text>
+                  </View>
+                  <Text style={{ color: t.text, fontSize: 13.5, lineHeight: 19 }} numberOfLines={2}>{traceTitle(tr)}</Text>
+                  <View style={[s.row, { gap: 6 }]}>
+                    <Text style={[s.meta, { color: t.muted, fontFamily: mono, flex: 1 }]} numberOfLines={1}>{metaParts.join(' · ')}</Text>
+                    {isErr ? <NativeIcon sf="exclamationmark.triangle.fill" fallback="warning-outline" size={13} color={t.danger} /> : null}
+                  </View>
+                </Card>
               </Pressable>
             );
           }}
@@ -540,7 +581,7 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
         <View style={{ padding: 16 }}>
           <Empty icon="git-network-outline" tone="muted" title="Nenhum processamento registrado nesta conversa"
             text="Envie uma mensagem nesta conversa para acompanhar a linha do tempo, delegações e tools aqui.">
-            <SmallBtn icon="chevron-back" label="Voltar ao chat" onPress={() => openWebChat(chatId)} />
+            <SmallBtn icon="chevron-back" sf="chevron.left" label="Voltar ao chat" onPress={() => openWebChat(chatId)} />
           </Empty>
         </View>
       );
@@ -548,15 +589,15 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
       const costAll = formatCost(aggregate.totalCost);
       canvas = (
         <View style={{ flex: 1 }}>
-          <View style={s.subhead}>
+          <View style={[s.subhead, { borderBottomColor: t.border }]}>
             <View style={{ flex: 1, gap: 3 }}>
               <View style={[s.row, { gap: 8 }]}>
-                <Text style={[s.title, { flexShrink: 1 }]} numberOfLines={1}>{aggregate.title}</Text>
+                <Text style={[s.title, { color: t.text, flexShrink: 1 }]} numberOfLines={1}>{aggregate.title}</Text>
                 <Badge kind={statusBadgeKind(aggregate.status)}>{STATUS_LABEL[aggregate.status] || aggregate.status}</Badge>
-                {convDetailsLoading ? <Ionicons name="sync" size={13} color={theme.muted} accessibilityLabel="Carregando spans" /> : null}
+                {convDetailsLoading ? <NativeIcon sf="arrow.triangle.2.circlepath" fallback="sync" size={13} color={t.muted} /> : null}
               </View>
-              <Text style={s.meta} numberOfLines={2}>
-                {[`⏱ ${formatDur(aggregate.totalMs)}`, `${aggregate.runCount} ${aggregate.runCount === 1 ? 'processamento' : 'processamentos'}`,
+              <Text style={[s.meta, { color: t.muted }]} numberOfLines={2}>
+                {[formatDur(aggregate.totalMs), `${aggregate.runCount} ${aggregate.runCount === 1 ? 'processamento' : 'processamentos'}`,
                   `${aggregate.totalTurns} ${aggregate.totalTurns === 1 ? 'passo' : 'passos'}`, `${aggregate.totalSpans} spans`,
                   aggregate.totalTools > 0 ? `${aggregate.totalTools} tools` : '', costAll].filter(Boolean).join(' · ')}
               </Text>
@@ -595,39 +636,55 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
       <View style={{ flex: 1 }}>
         {mobile && isChatMode && orderedRuns.length > 0 ? (
           <View style={s.picker}>
-            <IconBtn icon="chevron-back" label="Processamento anterior" disabled={pickerIdx <= 0} onPress={() => pickerIdx > 0 && selectTrace(orderedRuns[pickerIdx - 1].id)} />
-            <Pressable onPress={() => setPickerOpen(true)} style={s.pickerBtn} accessibilityLabel="Selecionar processamento">
-              <Text style={{ color: theme.text, flex: 1, fontSize: 13 }} numberOfLines={1}>
+            <IconBtn icon="chevron-back" sf="chevron.left" label="Processamento anterior" disabled={pickerIdx <= 0} onPress={() => pickerIdx > 0 && selectTrace(orderedRuns[pickerIdx - 1].id)} />
+            <Pressable
+              onPress={() => {
+                haptic.selection();
+                setPickerOpen(true);
+              }}
+              style={[s.pickerBtn, { backgroundColor: t.sunken }]}
+              accessibilityLabel="Selecionar processamento"
+            >
+              <Text style={{ color: t.text, flex: 1, fontSize: 13 }} numberOfLines={1}>
                 {pickerIdx >= 0 ? `#${pickerIdx + 1} · ${trunc(traceTitle(orderedRuns[pickerIdx]), 42)} (${formatDur(traceDuration(orderedRuns[pickerIdx], null, now))})` : 'Selecionar processamento'}
               </Text>
-              <Ionicons name="chevron-down" size={14} color={theme.muted} />
+              <NativeIcon sf="chevron.down" fallback="chevron-down" size={13} color={t.muted} />
             </Pressable>
-            <IconBtn icon="chevron-forward" label="Próximo processamento" disabled={pickerIdx < 0 || pickerIdx >= orderedRuns.length - 1}
+            <IconBtn icon="chevron-forward" sf="chevron.right" label="Próximo processamento" disabled={pickerIdx < 0 || pickerIdx >= orderedRuns.length - 1}
               onPress={() => pickerIdx >= 0 && pickerIdx < orderedRuns.length - 1 && selectTrace(orderedRuns[pickerIdx + 1].id)} />
           </View>
         ) : null}
-        <View style={s.subhead}>
+        <View style={[s.subhead, { borderBottomColor: t.border }]}>
           {mobile && !isChatMode ? (
-            <Pressable hitSlop={8} accessibilityLabel="Voltar para lista de traces" style={[s.row, { gap: 2 }]}
-              onPress={() => { setSelectedId(''); setSelectedSpanId(null); updateRoute({ chatId: '', scope: 'run', traceId: '' }); }}>
-              <Ionicons name="chevron-back" size={20} color={theme.accent} />
-              <Text style={{ color: theme.accent, fontWeight: '700' }}>Traces</Text>
+            <Pressable
+              hitSlop={8}
+              accessibilityLabel="Voltar para lista de traces"
+              style={[s.row, { gap: 2 }]}
+              onPress={() => {
+                haptic.light();
+                setSelectedId('');
+                setSelectedSpanId(null);
+                updateRoute({ chatId: '', scope: 'run', traceId: '' });
+              }}
+            >
+              <NativeIcon sf="chevron.left" fallback="chevron-back" size={18} color={t.accent} weight="semibold" />
+              <Text style={{ color: t.accent, fontWeight: '700' }}>Traces</Text>
             </Pressable>
           ) : null}
           <View style={{ flex: 1, gap: 3 }}>
             <View style={[s.row, { gap: 6, flexWrap: 'wrap' }]}>
-              {isChatMode && runNumberById.get(at.id) ? <Text style={s.idx}>#{runNumberById.get(at.id)}</Text> : null}
-              <Text style={[s.title, { flexShrink: 1 }]} numberOfLines={2}>{traceTitle(at)}</Text>
+              {isChatMode && runNumberById.get(at.id) ? <Text style={[s.idx, { color: t.muted }]}>#{runNumberById.get(at.id)}</Text> : null}
+              <Text style={[s.title, { color: t.text, flexShrink: 1 }]} numberOfLines={2}>{traceTitle(at)}</Text>
               <Badge kind={statusBadgeKind(at.status)}>{STATUS_LABEL[at.status] || at.status}</Badge>
               {at.source && SOURCE_LABEL[at.source] ? <Badge kind="muted">{SOURCE_LABEL[at.source]}</Badge> : null}
               {at.droppedSpans > 0 ? <Badge kind="warn">+{at.droppedSpans} omitidos</Badge> : null}
             </View>
-            <Text style={s.meta} numberOfLines={1}>
-              {[`⏱ ${formatDur(traceDuration(at, activeSpans, now))}`, costAt, `${activeSpans.length || at.spanCount || 0} spans`, at.toolCount > 0 ? `${at.toolCount} tools` : '', formatClockTime(at.startedAt)].filter(Boolean).join(' · ')}
+            <Text style={[s.meta, { color: t.muted }]} numberOfLines={1}>
+              {[formatDur(traceDuration(at, activeSpans, now)), costAt, `${activeSpans.length || at.spanCount || 0} spans`, at.toolCount > 0 ? `${at.toolCount} tools` : '', formatClockTime(at.startedAt)].filter(Boolean).join(' · ')}
             </Text>
           </View>
           {!isChatMode && at.chatId && String(at.chatId).startsWith('web:') ? (
-            <SmallBtn icon="open-outline" label={mobile ? 'Chat' : 'Abrir chat'} onPress={() => openWebChat(at.chatId)} />
+            <SmallBtn icon="open-outline" sf="arrow.up.right.square" label={mobile ? 'Chat' : 'Abrir chat'} onPress={() => openWebChat(at.chatId)} />
           ) : null}
         </View>
         {detailError ? <View style={{ paddingHorizontal: 12, paddingTop: 8 }}><ErrorLine error={detailError} onRetry={() => fetchDetail(selectedId)} /></View> : null}
@@ -674,31 +731,19 @@ export default function TraceFlow({ bots, chatId = '', scope = 'run', initialTra
   );
 }
 
-function SegBtn({ icon, label, on, onPress, grow }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; on: boolean; onPress: () => void; grow?: boolean }) {
-  return (
-    <Pressable onPress={() => { haptic('select'); onPress(); }} accessibilityRole="tab" accessibilityState={{ selected: on }}
-      style={[s.segBtn, on && { backgroundColor: theme.accent }, grow && { flex: 1, justifyContent: 'center' }]}>
-      <Ionicons name={icon} size={13} color={on ? theme.accentText : theme.muted} />
-      <Text style={{ color: on ? theme.accentText : theme.text, fontSize: 12.5, fontWeight: '700' }} numberOfLines={1}>{label}</Text>
-    </Pressable>
-  );
-}
-
 const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
-  topbar: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6 },
-  sse: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, marginRight: 4 },
-  seg: { flexDirection: 'row', backgroundColor: theme.cardAlt, borderRadius: 10, padding: 2, gap: 2 },
-  segBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  chatBar: { marginHorizontal: 12, marginBottom: 6, padding: 10, gap: 8, backgroundColor: theme.card, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  warnBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 12, marginTop: 6, padding: 10, borderRadius: 12, backgroundColor: theme.warn + '1a', borderWidth: 1, borderColor: theme.warn + '55' },
-  title: { color: theme.text, fontSize: 15, fontWeight: '800' },
-  meta: { color: theme.muted, fontSize: 12 },
-  idx: { color: theme.muted, fontFamily: mono, fontSize: 12 },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: theme.cardAlt, borderRadius: 12, paddingHorizontal: 10 },
-  searchInput: { flex: 1, color: theme.text, paddingVertical: 9, fontSize: 15 },
-  item: { backgroundColor: theme.card, borderRadius: 14, padding: 11, gap: 5, borderWidth: 1, borderColor: theme.border },
-  subhead: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border },
-  picker: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingTop: 2 },
-  pickerBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: theme.cardAlt, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
+  topbar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6 },
+  sse: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, marginRight: 2 },
+  chatBar: { marginHorizontal: 12, marginBottom: 6, padding: 12, gap: 10 },
+  warnBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 12, marginTop: 6, padding: 12, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth },
+  title: { fontSize: 15, fontWeight: '700', letterSpacing: -0.15 },
+  meta: { fontSize: 12 },
+  idx: { fontFamily: mono, fontSize: 12 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, paddingHorizontal: 12 },
+  searchInput: { flex: 1, paddingVertical: 10, fontSize: 15 },
+  item: { padding: 13, gap: 6 },
+  subhead: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  picker: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingTop: 4 },
+  pickerBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
 });

@@ -4,8 +4,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Defs, Path, Pattern, Rect } from 'react-native-svg';
-import { Ionicons } from '@expo/vector-icons';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
 import { Empty, IconBtn, mono } from '@/components/ops/kit';
 import BotAvatar from '@/components/ops/BotAvatar';
 import { STATUS_LABEL, computeGraphLayout, formatDur, spanDuration, spanKindMeta } from '@/lib/command/traceTree';
@@ -17,6 +17,7 @@ type Props = {
 };
 
 function Halo({ w, h, rx }: { w: number; h: number; rx: number }) {
+  const t = useTheme();
   const a = useRef(new Animated.Value(0.25)).current;
   useEffect(() => {
     const loop = Animated.loop(Animated.sequence([
@@ -26,10 +27,11 @@ function Halo({ w, h, rx }: { w: number; h: number; rx: number }) {
     loop.start();
     return () => loop.stop();
   }, [a]);
-  return <Animated.View pointerEvents="none" style={{ position: 'absolute', left: -4, top: -4, width: w + 8, height: h + 8, borderRadius: rx + 3, borderWidth: 2, borderColor: theme.ok, opacity: a }} />;
+  return <Animated.View pointerEvents="none" style={{ position: 'absolute', left: -4, top: -4, width: w + 8, height: h + 8, borderRadius: rx + 3, borderWidth: 2, borderColor: t.ok, opacity: a }} />;
 }
 
 export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpanId, onSelectSpan, now, compact, onToggleCompact, expandedKey = '' }: Props) {
+  const t = useTheme();
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [k, setK] = useState(1);
   const vRef = useRef<any>(null);
@@ -96,7 +98,7 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
             <Svg width={contentW} height={contentH} style={StyleSheet.absoluteFill}>
               <Defs>
                 <Pattern id="tr-dots" width={24} height={24} patternUnits="userSpaceOnUse">
-                  <Circle cx={1} cy={1} r={1} fill={theme.border} />
+                  <Circle cx={1} cy={1} r={1} fill={t.border} />
                 </Pattern>
               </Defs>
               <Rect width="100%" height="100%" fill="url(#tr-dots)" />
@@ -108,7 +110,7 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
                 const run = target?.status === 'running';
                 const err = target?.status === 'error';
                 const hot = Boolean(selectedSpanId && (e.from === selectedSpanId || e.to === selectedSpanId));
-                const stroke = err ? theme.danger : run ? theme.ok : hot ? theme.accent : (e.kind === 'delegation' ? spanKindMeta('delegation').color : '#3a4566');
+                const stroke = err ? t.danger : run ? t.ok : hot ? t.accent : (e.kind === 'delegation' ? spanKindMeta('delegation').color : t.sep);
                 return <Path key={e.id} d={e.d} fill="none" stroke={stroke} strokeWidth={hot ? 2.4 : run ? 2 : 1.5} strokeDasharray={e.dashed || run ? (run ? '6 4' : '5 4') : undefined} />;
               })}
             </Svg>
@@ -122,18 +124,32 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
         </ScrollView>
       </ScrollView>
 
-      <View style={s.controls}>
+      <GlassSurface style={s.controls}>
         {onToggleCompact ? (
-          <Pressable onPress={onToggleCompact} accessibilityState={{ selected: compact }} style={[s.compactBtn, compact && { backgroundColor: theme.accent }]}>
-            <Ionicons name={compact ? 'expand-outline' : 'contract-outline'} size={13} color={compact ? theme.accentText : theme.text} />
-            <Text style={{ color: compact ? theme.accentText : theme.text, fontSize: 12, fontWeight: '700' }}>{compact ? 'Compacto' : 'Compactar'}</Text>
+          <Pressable
+            onPress={() => {
+              haptic.selection();
+              onToggleCompact();
+            }}
+            accessibilityState={{ selected: compact }}
+            style={[s.compactBtn, { backgroundColor: compact ? t.accent : t.sunken }]}
+          >
+            <NativeIcon
+              sf={compact ? 'arrow.up.left.and.arrow.down.right' : 'arrow.down.right.and.arrow.up.left'}
+              fallback={compact ? 'expand-outline' : 'contract-outline'}
+              size={13}
+              color={compact ? t.accentText : t.text}
+            />
+            <Text style={{ color: compact ? t.accentText : t.text, fontSize: 12, fontWeight: '700' }}>
+              {compact ? 'Compacto' : 'Compactar'}
+            </Text>
           </Pressable>
         ) : null}
-        <IconBtn icon="remove" size={17} label="Reduzir zoom" onPress={() => zoom(0.8)} />
-        <IconBtn icon="add" size={17} label="Ampliar zoom" onPress={() => zoom(1.25)} />
-        <IconBtn icon="scan-outline" size={17} label="Ajustar à tela" onPress={fitToView} />
-        <IconBtn icon="locate-outline" size={17} label="Focar nó em execução" disabled={!hasRunning} onPress={focusRunning} />
-      </View>
+        <IconBtn icon="remove" sf="minus" size={16} label="Reduzir zoom" onPress={() => zoom(0.8)} />
+        <IconBtn icon="add" sf="plus" size={16} label="Ampliar zoom" onPress={() => zoom(1.25)} />
+        <IconBtn icon="scan-outline" sf="viewfinder" size={16} label="Ajustar à tela" onPress={fitToView} />
+        <IconBtn icon="locate-outline" sf="scope" size={16} label="Focar nó em execução" disabled={!hasRunning} onPress={focusRunning} />
+      </GlassSurface>
     </View>
   );
 }
@@ -141,11 +157,12 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
 function GraphNode({ n, sp, liveById, minX, minY, botMap, now, compact, selected, onPress }: {
   n: any; sp: any; liveById: Map<string, any>; minX: number; minY: number; botMap: BotMap; now: number; compact: boolean; selected: boolean; onPress: () => void;
 }) {
+  const t = useTheme();
   const parent = sp.parentSpanId ? liveById.get(sp.parentSpanId) : null;
   const meta = spanKindMeta(sp.kind);
   const isErr = sp.status === 'error';
   const isRun = sp.status === 'running';
-  const color = spanNodeColor(sp, botMap);
+  const color = spanNodeColor(sp, botMap, t);
   const dur = formatDur(spanDuration(sp, now));
   const title = spanDisplayName(sp, botMap);
   const kindTag = n.isRoot && sp.kind === 'run' ? meta.rootLabel || meta.label : meta.label;
@@ -160,36 +177,57 @@ function GraphNode({ n, sp, liveById, minX, minY, botMap, now, compact, selected
   const g = graphNodeTitle(sp, title);
 
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={aria} accessibilityState={{ selected }}
-      style={{ position: 'absolute', left: n.x - minX, top: n.y - minY, width: n.w, height: n.h }}>
+    <Pressable
+      onPress={() => {
+        haptic.selection();
+        onPress();
+      }}
+      accessibilityRole="button"
+      accessibilityLabel={aria}
+      accessibilityState={{ selected }}
+      style={{ position: 'absolute', left: n.x - minX, top: n.y - minY, width: n.w, height: n.h }}
+    >
       {isRun ? <Halo w={n.w} h={n.h} rx={n.rx} /> : null}
       {isGroup ? (
         <>
-          <View style={[s.stack, { left: 4, top: 4, width: n.w, height: n.h, borderRadius: n.rx }]} />
-          <View style={[s.stack, { left: 2, top: 2, width: n.w, height: n.h, borderRadius: n.rx }]} />
+          <View style={[s.stack, { backgroundColor: t.cardAlt, borderColor: t.border, left: 4, top: 4, width: n.w, height: n.h, borderRadius: n.rx }]} />
+          <View style={[s.stack, { backgroundColor: t.cardAlt, borderColor: t.border, left: 2, top: 2, width: n.w, height: n.h, borderRadius: n.rx }]} />
         </>
       ) : null}
-      <View style={[s.node, { width: n.w, height: n.h, borderRadius: n.rx, paddingLeft: pad, paddingRight: compact ? 7 : 9 },
-        selected && { borderColor: theme.accent, borderWidth: 2 }, isErr && { borderColor: theme.danger }]}>
+      <View
+        style={[
+          s.node,
+          {
+            backgroundColor: t.card,
+            borderColor: selected ? t.accent : isErr ? t.danger : t.border,
+            borderWidth: selected ? 2 : 1,
+            width: n.w,
+            height: n.h,
+            borderRadius: n.rx,
+            paddingLeft: pad,
+            paddingRight: compact ? 7 : 9,
+          },
+        ]}
+      >
         <View style={[s.bar, { backgroundColor: color }]} />
         <View style={s.line}>
-          <Text style={[s.kind, { fontSize: fs.kind }, isErr && { color: theme.danger }]} numberOfLines={1}>
+          <Text style={[s.kind, { color: isErr ? t.danger : t.muted, fontSize: fs.kind }]} numberOfLines={1}>
             {isGroup ? sp.label : sp.kind === 'tool' ? (isErr ? 'Erro · Tool' : 'Tool') : (isErr ? `Erro · ${kindTag}` : kindTag)}
           </Text>
-          <Text style={[s.dur, { fontSize: fs.kind }, isRun && { color: theme.ok }]}>{dur}</Text>
+          <Text style={[s.dur, { color: isRun ? t.ok : t.muted, fontSize: fs.kind }]}>{dur}</Text>
         </View>
         {isGroup ? (
-          <Text style={[s.sub, { fontSize: fs.sub, fontFamily: mono }]} numberOfLines={1}>{sp.summary || ''}</Text>
+          <Text style={[s.sub, { color: t.muted, fontSize: fs.sub, fontFamily: mono }]} numberOfLines={1}>{sp.summary || ''}</Text>
         ) : sp.kind === 'tool' ? (
-          <Text style={[s.title, { fontSize: fs.title, fontFamily: mono }]} numberOfLines={1}>{title}</Text>
+          <Text style={[s.title, { color: t.text, fontSize: fs.title, fontFamily: mono }]} numberOfLines={1}>{title}</Text>
         ) : (
           <>
             <View style={s.line}>
               {avBot ? <BotAvatar bot={avBot} size={compact ? 14 : 16} /> : null}
-              <Text style={[s.title, { fontSize: fs.title, flex: 1 }]} numberOfLines={1}>{g.text}</Text>
-              {g.prov ? <Text style={[s.sub, { fontSize: fs.sub - 0.5 }]} numberOfLines={1}>{g.prov}</Text> : null}
+              <Text style={[s.title, { color: t.text, fontSize: fs.title, flex: 1 }]} numberOfLines={1}>{g.text}</Text>
+              {g.prov ? <Text style={[s.sub, { color: t.muted, fontSize: fs.sub - 0.5 }]} numberOfLines={1}>{g.prov}</Text> : null}
             </View>
-            {subtitle ? <Text style={[s.sub, { fontSize: fs.sub }]} numberOfLines={1}>{stripEmoji(subtitle)}</Text> : null}
+            {subtitle ? <Text style={[s.sub, { color: t.muted, fontSize: fs.sub }]} numberOfLines={1}>{stripEmoji(subtitle)}</Text> : null}
           </>
         )}
       </View>
@@ -198,14 +236,14 @@ function GraphNode({ n, sp, liveById, minX, minY, botMap, now, compact, selected
 }
 
 const s = StyleSheet.create({
-  controls: { position: 'absolute', top: 8, right: 8, flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: theme.card + 'ee', borderRadius: 12, padding: 3, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  compactBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 9, backgroundColor: theme.cardAlt, marginRight: 2 },
-  node: { backgroundColor: theme.card, borderWidth: 1, borderColor: theme.border, overflow: 'hidden', justifyContent: 'center', gap: 2 },
-  stack: { position: 'absolute', backgroundColor: theme.cardAlt, borderWidth: 1, borderColor: theme.border },
+  controls: { position: 'absolute', top: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 2, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 4 },
+  compactBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, marginRight: 2 },
+  node: { overflow: 'hidden', justifyContent: 'center', gap: 2 },
+  stack: { position: 'absolute', borderWidth: 1 },
   bar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  kind: { color: theme.muted, fontWeight: '700', flex: 1, textTransform: 'uppercase', letterSpacing: 0.3 },
-  dur: { color: theme.muted, fontFamily: mono },
-  title: { color: theme.text, fontWeight: '600' },
-  sub: { color: theme.muted },
+  kind: { fontWeight: '700', flex: 1, textTransform: 'uppercase', letterSpacing: 0.3 },
+  dur: { fontFamily: mono },
+  title: { fontWeight: '600' },
+  sub: {},
 });

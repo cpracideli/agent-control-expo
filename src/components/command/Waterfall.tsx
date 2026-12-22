@@ -2,8 +2,8 @@
 // Porte de TraceWaterfall / ConversationWaterfall (pages/TraceFlow.jsx), no layout móvel do original.
 import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControlProps, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { NativeIcon, haptic } from '@/components/glass';
 import { Empty, mono } from '@/components/ops/kit';
 import BotAvatar from '@/components/ops/BotAvatar';
 import {
@@ -14,15 +14,25 @@ import { BotMap, DurBar, KindIcon, StatusDot, graphNodeTitle, spanDisplayName, s
 const TICKS = [0, 0.25, 0.5, 0.75, 1];
 
 function Ruler({ totalMs, label, right }: { totalMs: number; label: string; right?: React.ReactNode }) {
+  const t = useTheme();
   return (
     <View style={s.rulerWrap}>
       <View style={s.rulerTop}>
-        <Text style={s.rulerLabel}>{label}</Text>
+        <Text style={[s.rulerLabel, { color: t.muted }]}>{label}</Text>
         {right}
       </View>
       <View style={s.ruler}>
         {TICKS.map((p) => (
-          <Text key={p} style={[s.tick, p === 0 ? { left: 0 } : p === 1 ? { right: 0 } : { left: `${p * 100}%`, transform: [{ translateX: -14 }] }]}>{formatDur(totalMs * p)}</Text>
+          <Text
+            key={p}
+            style={[
+              s.tick,
+              { color: t.muted },
+              p === 0 ? { left: 0 } : p === 1 ? { right: 0 } : { left: `${p * 100}%`, transform: [{ translateX: -14 }] },
+            ]}
+          >
+            {formatDur(totalMs * p)}
+          </Text>
         ))}
       </View>
     </View>
@@ -30,14 +40,15 @@ function Ruler({ totalMs, label, right }: { totalMs: number; label: string; righ
 }
 
 function SpanName({ span, title, botMap }: { span: any; title: string; botMap: BotMap }) {
-  if (span.kind === 'tool') return <Text style={[s.name, { fontFamily: mono, fontSize: 12.5 }]} numberOfLines={1}>{title}</Text>;
+  const t = useTheme();
+  if (span.kind === 'tool') return <Text style={[s.name, { color: t.text, fontFamily: mono, fontSize: 12.5 }]} numberOfLines={1}>{title}</Text>;
   const bot = span.bot ? botMap.get(span.bot) : null;
   const g = graphNodeTitle(span, title);
   return (
     <View style={s.nameRich}>
       {bot ? <BotAvatar bot={bot} size={16} /> : null}
-      <Text style={s.name} numberOfLines={1}>{g.text}</Text>
-      {g.prov ? <Text style={s.prov} numberOfLines={1}>{g.prov}</Text> : null}
+      <Text style={[s.name, { color: t.text }]} numberOfLines={1}>{g.text}</Text>
+      {g.prov ? <Text style={[s.prov, { color: t.muted }]} numberOfLines={1}>{g.prov}</Text> : null}
     </View>
   );
 }
@@ -48,27 +59,56 @@ type RowProps = {
   onPress: () => void; onToggle: () => void;
 };
 function SpanRow({ span, depth, hasChildren, childCount, collapsed, botMap, durMs, leftPct, widthPct, bottleneck, selected, isRoot, onPress, onToggle }: RowProps) {
+  const t = useTheme();
   const isErr = span.status === 'error';
   const isRun = span.status === 'running';
-  const color = spanNodeColor(span, botMap);
+  const color = spanNodeColor(span, botMap, t);
   const title = spanDisplayName(span, botMap);
   const kindLbl = isRoot && span.kind === 'run' ? 'Raiz' : spanKindMeta(span.kind).label;
   const visDepth = Math.min(depth, 4);
   const durLabel = formatDur(durMs);
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }}
+    <Pressable
+      onPress={() => {
+        haptic.selection();
+        onPress();
+      }}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
       accessibilityLabel={`${kindLbl} ${title}, ${STATUS_LABEL[span.status] || span.status} em ${durLabel}${bottleneck ? ', gargalo' : ''}`}
-      style={({ pressed }) => [s.row, { borderLeftColor: color }, selected && s.rowSel, isErr && s.rowErr, { opacity: pressed ? 0.7 : 1 }]}>
+      style={({ pressed }) => [
+        s.row,
+        {
+          backgroundColor: isErr ? t.danger + '14' : selected ? t.cardAlt : t.card,
+          borderColor: selected ? t.accent : t.border,
+          borderLeftColor: color,
+          opacity: pressed ? 0.72 : 1,
+        },
+      ]}
+    >
       <View style={[s.rowTop, { paddingLeft: visDepth * 12 }]}>
         {hasChildren ? (
-          <Pressable hitSlop={10} onPress={onToggle} accessibilityLabel={collapsed ? `Expandir ${childCount} filhos` : 'Colapsar filhos'} style={s.chev}>
-            <Ionicons name={collapsed ? 'chevron-forward' : 'chevron-down'} size={14} color={theme.muted} />
+          <Pressable
+            hitSlop={10}
+            onPress={() => {
+              haptic.selection();
+              onToggle();
+            }}
+            accessibilityLabel={collapsed ? `Expandir ${childCount} filhos` : 'Colapsar filhos'}
+            style={s.chev}
+          >
+            <NativeIcon
+              sf={collapsed ? 'chevron.right' : 'chevron.down'}
+              fallback={collapsed ? 'chevron-forward' : 'chevron-down'}
+              size={13}
+              color={t.muted}
+            />
           </Pressable>
         ) : <View style={s.chev} />}
         <KindIcon kind={span.kind} status={span.status} size={13} color={color} />
         <SpanName span={span} title={title} botMap={botMap} />
-        {collapsed ? <Text style={s.colCnt}>+{childCount}</Text> : null}
-        <Text style={[s.dur, bottleneck && { color: theme.warn }, isErr && { color: theme.danger }, isRun && { color: theme.ok }]}>{durLabel}</Text>
+        {collapsed ? <Text style={[s.colCnt, { color: t.muted, backgroundColor: t.sunken }]}>+{childCount}</Text> : null}
+        <Text style={[s.dur, { color: isErr ? t.danger : isRun ? t.ok : bottleneck ? t.warn : t.muted }]}>{durLabel}</Text>
       </View>
       <DurBar leftPct={leftPct} widthPct={widthPct} color={color} live={isRun} slow={bottleneck} />
     </Pressable>
@@ -126,13 +166,17 @@ export function ConversationWaterfall({ aggregate, botMap, selectedSpanKey, onSe
   aggregate: any; botMap: BotMap; selectedSpanKey: string | null; onSelectSpanKey: (k: string) => void; onFocusRun: (traceId: string) => void;
   loadingDetails: boolean; now: number; refreshControl?: React.ReactElement<RefreshControlProps>; header?: React.ReactElement | null;
 }) {
+  const t = useTheme();
   const [collapsedRuns, setCollapsedRuns] = useState<Set<string>>(() => new Set());
   const [collapsedSpans, setCollapsedSpans] = useState<Set<string>>(() => new Set());
   const runs: any[] = aggregate?.runs || [];
   const totalMs = Math.max(1, aggregate?.totalMs || 1);
   const allCollapsed = runs.length > 0 && runs.every((r) => collapsedRuns.has(r.trace.id));
   const toggleRun = (id: string) => setCollapsedRuns((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const toggleAll = () => setCollapsedRuns(allCollapsed ? new Set() : new Set(runs.map((r) => r.trace.id)));
+  const toggleAll = () => {
+    haptic.selection();
+    setCollapsedRuns(allCollapsed ? new Set() : new Set(runs.map((r) => r.trace.id)));
+  };
   const toggleSpan = (k: string) => setCollapsedSpans((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
   const data = useMemo(() => {
@@ -159,8 +203,11 @@ export function ConversationWaterfall({ aggregate, botMap, selectedSpanKey, onSe
       refreshControl={refreshControl}
       contentContainerStyle={{ padding: 12, gap: 6, paddingBottom: 40 }}
       ListHeaderComponent={<View style={{ gap: 8 }}>{header}{runs.length ? (
-        <Ruler totalMs={totalMs} label={`${runs.length} ${runs.length === 1 ? 'processamento' : 'processamentos'} · ${formatDur(totalMs)}`}
-          right={<Pressable hitSlop={8} onPress={toggleAll}><Text style={s.link}>{allCollapsed ? 'Expandir todos' : 'Recolher todos'}</Text></Pressable>} />
+        <Ruler
+          totalMs={totalMs}
+          label={`${runs.length} ${runs.length === 1 ? 'processamento' : 'processamentos'} · ${formatDur(totalMs)}`}
+          right={<Pressable hitSlop={8} onPress={toggleAll}><Text style={[s.link, { color: t.accent }]}>{allCollapsed ? 'Expandir todos' : 'Recolher todos'}</Text></Pressable>}
+        />
       ) : null}</View>}
       ListEmptyComponent={<EmptyCanvas text="Nenhum processamento registrado nesta conversa ainda." />}
       renderItem={({ item }) => {
@@ -170,26 +217,53 @@ export function ConversationWaterfall({ aggregate, botMap, selectedSpanKey, onSe
           const isCol = collapsedRuns.has(tr.id);
           const left = Math.max(0, Math.min(99, (run.offsetMs / totalMs) * 100));
           const width = Math.max(0.8, Math.min(100 - left, (run.durMs / totalMs) * 100));
-          const color = spanNodeColor({ kind: 'run', bot: tr.bot, status: tr.status }, botMap);
+          const color = spanNodeColor({ kind: 'run', bot: tr.bot, status: tr.status }, botMap, t);
           const cost = formatCost(run.cost);
           return (
-            <Pressable onPress={() => toggleRun(tr.id)} accessibilityState={{ expanded: !isCol }}
-              style={({ pressed }) => [s.group, { borderLeftColor: color }, tr.status === 'error' && s.rowErr, { opacity: pressed ? 0.75 : 1 }]}>
+            <Pressable
+              onPress={() => {
+                haptic.selection();
+                toggleRun(tr.id);
+              }}
+              accessibilityState={{ expanded: !isCol }}
+              style={({ pressed }) => [
+                s.group,
+                {
+                  backgroundColor: tr.status === 'error' ? t.danger + '14' : t.card,
+                  borderColor: t.border,
+                  borderLeftColor: color,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}
+            >
               <View style={s.rowTop}>
-                <Ionicons name={isCol ? 'chevron-forward' : 'chevron-down'} size={15} color={theme.muted} />
+                <NativeIcon
+                  sf={isCol ? 'chevron.right' : 'chevron.down'}
+                  fallback={isCol ? 'chevron-forward' : 'chevron-down'}
+                  size={14}
+                  color={t.muted}
+                />
                 <StatusDot status={tr.status} />
-                <Text style={s.idx}>#{run.index}</Text>
-                <Text style={[s.name, { fontWeight: '700' }]} numberOfLines={1}>{traceTitle(tr)}</Text>
-                <Pressable hitSlop={10} onPress={() => onFocusRun(tr.id)} accessibilityLabel={`Abrir processamento #${run.index}`} style={{ padding: 2 }}>
-                  <Ionicons name="open-outline" size={16} color={theme.accent} />
+                <Text style={[s.idx, { color: t.muted }]}>#{run.index}</Text>
+                <Text style={[s.name, { color: t.text, fontWeight: '700' }]} numberOfLines={1}>{traceTitle(tr)}</Text>
+                <Pressable
+                  hitSlop={10}
+                  onPress={() => {
+                    haptic.light();
+                    onFocusRun(tr.id);
+                  }}
+                  accessibilityLabel={`Abrir processamento #${run.index}`}
+                  style={{ padding: 2 }}
+                >
+                  <NativeIcon sf="arrow.up.right.square" fallback="open-outline" size={16} color={t.accent} />
                 </Pressable>
               </View>
               <View style={[s.rowTop, { flexWrap: 'wrap', gap: 8 }]}>
-                <Text style={s.meta}>{formatClockTime(tr.startedAt)}</Text>
-                <Text style={s.meta}>{formatDur(run.durMs)}</Text>
-                <Text style={s.meta}>{run.turns} {run.turns === 1 ? 'passo' : 'passos'}</Text>
-                <Text style={s.meta}>{run.spanCount} spans</Text>
-                {cost ? <Text style={s.meta}>{cost}</Text> : null}
+                <Text style={[s.meta, { color: t.muted }]}>{formatClockTime(tr.startedAt)}</Text>
+                <Text style={[s.meta, { color: t.muted }]}>{formatDur(run.durMs)}</Text>
+                <Text style={[s.meta, { color: t.muted }]}>{run.turns} {run.turns === 1 ? 'passo' : 'passos'}</Text>
+                <Text style={[s.meta, { color: t.muted }]}>{run.spanCount} spans</Text>
+                {cost ? <Text style={[s.meta, { color: t.muted }]}>{cost}</Text> : null}
                 <View style={{ flexDirection: 'row', gap: 2 }}>
                   {run.bots.slice(0, 3).map((bid: string) => <BotAvatar key={bid} bot={botMap.get(bid) || { id: bid, name: bid }} size={15} />)}
                 </View>
@@ -199,7 +273,7 @@ export function ConversationWaterfall({ aggregate, botMap, selectedSpanKey, onSe
           );
         }
         if (item.type === 'loading') {
-          return <Text style={[s.meta, { paddingLeft: 24, paddingVertical: 4 }]}>{loadingDetails ? 'Carregando spans deste processamento…' : 'Sem spans detalhados para este processamento.'}</Text>;
+          return <Text style={[s.meta, { color: t.muted, paddingLeft: 24, paddingVertical: 4 }]}>{loadingDetails ? 'Carregando spans deste processamento…' : 'Sem spans detalhados para este processamento.'}</Text>;
         }
         const { row, traceStart } = item;
         const span = row.span;
@@ -222,21 +296,19 @@ export function ConversationWaterfall({ aggregate, botMap, selectedSpanKey, onSe
 const s = StyleSheet.create({
   rulerWrap: { gap: 4, paddingHorizontal: 2 },
   rulerTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  rulerLabel: { color: theme.muted, fontSize: 12, fontWeight: '700' },
+  rulerLabel: { fontSize: 12, fontWeight: '700' },
   ruler: { height: 14, position: 'relative' },
-  tick: { position: 'absolute', color: theme.muted, fontSize: 10, fontFamily: mono },
-  row: { backgroundColor: theme.card, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, gap: 6, borderLeftWidth: 3, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  rowSel: { borderColor: theme.accent, backgroundColor: theme.cardAlt },
-  rowErr: { backgroundColor: theme.danger + '14' },
-  group: { backgroundColor: theme.cardAlt, borderRadius: 12, padding: 10, gap: 6, borderLeftWidth: 3, marginTop: 4 },
+  tick: { position: 'absolute', fontSize: 10, fontFamily: mono },
+  row: { borderRadius: 14, paddingVertical: 9, paddingHorizontal: 11, gap: 6, borderLeftWidth: 3, borderWidth: StyleSheet.hairlineWidth },
+  group: { borderRadius: 16, padding: 12, gap: 6, borderLeftWidth: 3, borderWidth: StyleSheet.hairlineWidth, marginTop: 4 },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   chev: { width: 16, alignItems: 'center' },
   nameRich: { flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1, minWidth: 0 },
-  name: { color: theme.text, fontSize: 13.5, flexShrink: 1, flexGrow: 1 },
-  prov: { color: theme.muted, fontSize: 10.5, flexShrink: 0 },
-  colCnt: { color: theme.muted, fontSize: 11, fontWeight: '700', backgroundColor: theme.bg, paddingHorizontal: 5, borderRadius: 6 },
-  dur: { color: theme.muted, fontSize: 11.5, fontFamily: mono },
-  idx: { color: theme.muted, fontFamily: mono, fontSize: 12 },
-  meta: { color: theme.muted, fontSize: 11.5 },
-  link: { color: theme.accent, fontWeight: '700', fontSize: 12.5 },
+  name: { fontSize: 13.5, flexShrink: 1, flexGrow: 1 },
+  prov: { fontSize: 10.5, flexShrink: 0 },
+  colCnt: { fontSize: 11, fontWeight: '700', paddingHorizontal: 5, borderRadius: 6 },
+  dur: { fontSize: 11.5, fontFamily: mono },
+  idx: { fontFamily: mono, fontSize: 12 },
+  meta: { fontSize: 11.5 },
+  link: { fontWeight: '700', fontSize: 12.5 },
 });

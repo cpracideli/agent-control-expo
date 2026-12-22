@@ -1,16 +1,18 @@
 // Ligar com IA: formulário, ligação ao vivo (polling) e histórico com transcrição.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { ops } from '@/lib/ops/bridge';
 import { aiCalls, aiReason, aiStatus, elapsedSec, isLiveAiCall, OWNER_PHONE, VOICES } from '@/lib/calls/aiCalls';
 import { formatDuration, formatPeer, normalizeDialPhone } from '@/lib/calls/wacalls';
-import { Badge, Chip, ErrorLine, Label, Section, Skeleton, SmallBtn, confirmAsk, haptic, kitStyles, useToast } from '@/components/ops/kit';
+import { Badge, Chip, ErrorLine, Label, Section, Skeleton, SmallBtn, confirmAsk, haptic, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
 
 const when = (v: any) => (v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
 
 export default function AiCallCard() {
+  const t = useTheme();
+  const opsStyles = useOpsStyles();
   const toast = useToast();
   const [to, setTo] = useState(OWNER_PHONE);
   const [purpose, setPurpose] = useState('');
@@ -92,34 +94,35 @@ export default function AiCallCard() {
 
   return (
     <>
-      <Section icon="sparkles-outline" title="Ligar com IA">
-        <Text style={kitStyles.muted}>A IA liga pelo WhatsApp (voz ao vivo) e conversa seguindo o objetivo que você descrever.</Text>
+      <Section icon="sparkles-outline" sf="sparkles" title="Ligar com IA">
+        <Text style={opsStyles.muted}>A IA liga pelo WhatsApp (voz ao vivo) e conversa seguindo o objetivo que você descrever.</Text>
         {live ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 14, backgroundColor: theme.ok + '14', borderWidth: 1, borderColor: theme.ok + '55' }}>
-            <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: live.status === 'active' ? theme.ok : theme.warn }} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 16, backgroundColor: t.ok + '18', borderWidth: 1, borderColor: t.ok + '55' }}>
+            <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: live.status === 'active' ? t.ok : t.warn }} />
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: theme.text, fontWeight: '800' }} numberOfLines={1}>{formatPeer(live.to)}{live.isOwner ? ' · você' : ''}</Text>
-              <Text style={kitStyles.muted} numberOfLines={1}>{aiStatus(live).label}{live.connectedAt ? ' · ' + formatDuration(elapsedSec(live, now) * 1000) : ''} · {botName(live.bot)}{live.voice ? ' · ' + live.voice : ''}</Text>
-              <Text style={{ color: theme.text, fontSize: 12.5 }} numberOfLines={2}>{live.purpose}</Text>
+              <Text style={{ color: t.text, fontWeight: '700' }} numberOfLines={1}>{formatPeer(live.to)}{live.isOwner ? ' · você' : ''}</Text>
+              <Text style={opsStyles.muted} numberOfLines={1}>{aiStatus(live).label}{live.connectedAt ? ' · ' + formatDuration(elapsedSec(live, now) * 1000) : ''} · {botName(live.bot)}{live.voice ? ' · ' + live.voice : ''}</Text>
+              <Text style={{ color: t.text, fontSize: 12.5 }} numberOfLines={2}>{live.purpose}</Text>
             </View>
-            <SmallBtn variant="danger" icon="call" label="Encerrar" busy={ending === live.id} onPress={() => hangup(live)} />
+            <SmallBtn variant="danger" icon="call" sf="phone.down.fill" label="Encerrar" busy={ending === live.id} onPress={() => hangup(live)} />
           </View>
         ) : null}
 
         <Label>Número · com DDI</Label>
-        <TextInput style={kitStyles.input} keyboardType="phone-pad" value={to} onChangeText={(v) => { setTo(v); setFormError(''); }} placeholder="5511999998888" placeholderTextColor={theme.muted} />
-        {phone ? <Text style={kitStyles.muted}>→ {formatPeer(phone)}{isOwner ? ' · você' : ''}</Text> : null}
-        {!isOwner && phone ? <Text style={{ color: theme.warn, fontSize: 12.5 }}>Ligação para terceiros: peça sempre com um objetivo claro; será pedida confirmação.</Text> : null}
+        <TextInput style={opsStyles.input} keyboardType="phone-pad" value={to} onChangeText={(v) => { setTo(v); setFormError(''); }} placeholder="5511999998888" placeholderTextColor={t.muted} />
+        {phone ? <Text style={opsStyles.muted}>→ {formatPeer(phone)}{isOwner ? ' · você' : ''}</Text> : null}
+        {!isOwner && phone ? <Text style={{ color: t.warn, fontSize: 12.5 }}>Ligação para terceiros: peça sempre com um objetivo claro; será pedida confirmação.</Text> : null}
         <Label>Bot</Label>
         <View style={kitStyles.wrap}>
-          {!bots.some((b) => b.id === 'default') ? <Chip label="🤖 default" on={botId === 'default'} onPress={() => setBotId('default')} /> : null}
+          {!bots.some((b) => b.id === 'default') ? <Chip icon="hardware-chip-outline" label="default" on={botId === 'default'} onPress={() => setBotId('default')} /> : null}
           {bots.map((b) => <Chip key={b.id} label={`${b.emoji || ''} ${b.name}`.trim()} on={botId === b.id} onPress={() => setBotId(b.id)} />)}
         </View>
         <Label>Objetivo da ligação</Label>
-        <TextInput style={[kitStyles.input, { minHeight: 90, textAlignVertical: 'top' }]} multiline maxLength={4000} value={purpose} onChangeText={(v) => { setPurpose(v); setFormError(''); }}
-          placeholder="Ex.: Confirmar a consulta de amanhã às 15h e perguntar se há vaga mais cedo." placeholderTextColor={theme.muted} />
-        <Pressable onPress={() => setShowAdv((v) => !v)} style={kitStyles.row} accessibilityRole="button">
-          <Ionicons name={showAdv ? 'chevron-down' : 'chevron-forward'} size={14} color={theme.muted} /><Text style={kitStyles.muted}>Avançado</Text>
+        <TextInput style={[opsStyles.input, { minHeight: 90, textAlignVertical: 'top' }]} multiline maxLength={4000} value={purpose} onChangeText={(v) => { setPurpose(v); setFormError(''); }}
+          placeholder="Ex.: Confirmar a consulta de amanhã às 15h e perguntar se há vaga mais cedo." placeholderTextColor={t.muted} />
+        <Pressable onPress={() => { glassHaptic.selection(); setShowAdv((v) => !v); }} style={kitStyles.row} accessibilityRole="button">
+          <NativeIcon sf={showAdv ? 'chevron.down' : 'chevron.right'} fallback={showAdv ? 'chevron-down' : 'chevron-forward'} size={13} color={t.muted} weight="semibold" />
+          <Text style={opsStyles.muted}>Avançado</Text>
         </Pressable>
         {showAdv ? (
           <View style={{ gap: 8 }}>
@@ -129,41 +132,47 @@ export default function AiCallCard() {
               {VOICES.map((v) => <Chip key={v} label={v} on={voice === v} onPress={() => setVoice(v)} />)}
             </View>
             <Label>Duração máx. (min) · até 60</Label>
-            <TextInput style={kitStyles.input} keyboardType="number-pad" value={maxMinutes} onChangeText={(v) => setMaxMinutes(v.replace(/\D/g, ''))} placeholder="10" placeholderTextColor={theme.muted} />
+            <TextInput style={opsStyles.input} keyboardType="number-pad" value={maxMinutes} onChangeText={(v) => setMaxMinutes(v.replace(/\D/g, ''))} placeholder="10" placeholderTextColor={t.muted} />
           </View>
         ) : null}
-        <SmallBtn variant="primary" icon="call" block busy={sending} disabled={!canCall} label={isOwner ? 'Ligue para mim' : 'Ligar com IA'} onPress={start} />
-        {live ? <Text style={kitStyles.muted}>Só uma ligação por vez: encerre a atual para iniciar outra.</Text> : null}
+        <SmallBtn variant="primary" icon="call" sf="phone.fill" block busy={sending} disabled={!canCall} label={isOwner ? 'Ligue para mim' : 'Ligar com IA'} onPress={start} />
+        {live ? <Text style={opsStyles.muted}>Só uma ligação por vez: encerre a atual para iniciar outra.</Text> : null}
         <ErrorLine error={formError || undefined} />
       </Section>
 
-      <Section icon="time-outline" title="Histórico de ligações com IA" right={<SmallBtn icon="refresh" onPress={reload} />}>
+      <Section icon="time-outline" sf="clock" title="Histórico de ligações com IA" right={<SmallBtn icon="refresh" onPress={reload} />}>
         <ErrorLine error={loadError || undefined} onRetry={reload} />
-        {calls === null && !loadError ? <Skeleton rows={3} /> : !history.length ? <Text style={kitStyles.muted}>Nenhuma ligação com IA ainda.</Text> : shown.map((c) => {
+        {calls === null && !loadError ? <Skeleton rows={3} /> : !history.length ? <Text style={opsStyles.muted}>Nenhuma ligação com IA ainda.</Text> : shown.map((c) => {
           const st = aiStatus(c);
           const dur = elapsedSec(c, now);
           const reason = c.error || aiReason(c.endReason);
           const inbound = /^O Caio ligou/.test(c.purpose || '');
           const open = openId === c.id;
           return (
-            <View key={c.id} style={{ borderRadius: 12, backgroundColor: theme.cardAlt, padding: 10, gap: 6 }}>
-              <Pressable onPress={() => setOpenId(open ? '' : c.id)} style={kitStyles.row} accessibilityRole="button">
-                <Ionicons name="sparkles" size={16} color={c.status === 'error' || c.status === 'no_answer' ? theme.danger : theme.accent} />
+            <View key={c.id} style={{ borderRadius: 16, backgroundColor: t.sunken, padding: 12, gap: 6 }}>
+              <Pressable onPress={() => { glassHaptic.selection(); setOpenId(open ? '' : c.id); }} style={kitStyles.row} accessibilityRole="button">
+                <NativeIcon sf="sparkles" fallback="sparkles" size={16} color={c.status === 'error' || c.status === 'no_answer' ? t.danger : t.accent} />
                 <View style={{ flex: 1, gap: 2 }}>
-                  <View style={kitStyles.row}><Text style={{ color: theme.text, fontWeight: '700', flexShrink: 1 }} numberOfLines={1}>{formatPeer(c.to)}</Text><Badge kind={st.kind}>{st.label}</Badge></View>
-                  <Text style={{ color: theme.text, fontSize: 12.5 }} numberOfLines={1}>{inbound ? 'Ligação recebida pela IA' : c.purpose}</Text>
-                  <Text style={kitStyles.muted} numberOfLines={1}>{[when(c.startedAt), dur > 0 ? formatDuration(dur * 1000) : '', botName(c.bot), reason].filter(Boolean).join(' · ')}</Text>
+                  <View style={kitStyles.row}>
+                    <Text style={{ color: t.text, fontWeight: '700', flexShrink: 1 }} numberOfLines={1}>{formatPeer(c.to)}</Text>
+                    <Badge kind={st.kind}>{st.label}</Badge>
+                  </View>
+                  <Text style={{ color: t.text, fontSize: 12.5 }} numberOfLines={1}>{inbound ? 'Ligação recebida pela IA' : c.purpose}</Text>
+                  <Text style={opsStyles.muted} numberOfLines={1}>{[when(c.startedAt), dur > 0 ? formatDuration(dur * 1000) : '', botName(c.bot), reason].filter(Boolean).join(' · ')}</Text>
                 </View>
-                <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={theme.muted} />
+                <NativeIcon sf={open ? 'chevron.up' : 'chevron.down'} fallback={open ? 'chevron-up' : 'chevron-down'} size={15} color={t.muted} weight="semibold" />
               </Pressable>
               {open ? (
-                <View style={{ gap: 6 }}>
-                  <Text selectable style={{ color: theme.text, fontSize: 13.5 }}>{c.purpose}</Text>
-                  {c.error ? <Text style={{ color: theme.danger }}>{c.error}</Text> : null}
+                <View style={{ gap: 6, marginTop: 2 }}>
+                  <Text selectable style={{ color: t.text, fontSize: 13.5, lineHeight: 19 }}>{c.purpose}</Text>
+                  {c.error ? <Text style={{ color: t.danger, fontSize: 13 }}>{c.error}</Text> : null}
                   {Array.isArray(c.transcript) && c.transcript.length ? c.transcript.map((x: any, i: number) => (
-                    <Text key={i} selectable style={{ color: theme.text, fontSize: 13 }}><Text style={{ fontWeight: '800', color: x.role === 'assistant' ? theme.accent : theme.text }}>{x.role === 'assistant' ? 'IA' : 'Pessoa'}: </Text>{x.text}</Text>
-                  )) : <Text style={kitStyles.muted}>Sem transcrição.</Text>}
-                  <SmallBtn icon="call" label="Reutilizar" disabled={Boolean(live)} onPress={() => { setTo(c.to); if (!inbound) setPurpose(c.purpose); setBotId(c.bot || 'default'); }} />
+                    <Text key={i} selectable style={{ color: t.text, fontSize: 13, lineHeight: 18 }}>
+                      <Text style={{ fontWeight: '700', color: x.role === 'assistant' ? t.accent : t.text }}>{x.role === 'assistant' ? 'IA' : 'Pessoa'}: </Text>
+                      {x.text}
+                    </Text>
+                  )) : <Text style={opsStyles.muted}>Sem transcrição.</Text>}
+                  <SmallBtn icon="call" sf="phone.fill" label="Reutilizar" disabled={Boolean(live)} onPress={() => { setTo(c.to); if (!inbound) setPurpose(c.purpose); setBotId(c.bot || 'default'); }} />
                 </View>
               ) : null}
             </View>

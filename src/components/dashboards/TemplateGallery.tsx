@@ -1,17 +1,20 @@
 // Galeria de modelos de Página: prévia clara/escura, "usar este modelo" e "pedir ajuste ao bot".
 import React, { useMemo, useState } from 'react';
-import { ScrollView, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { WebView } from 'react-native-webview';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { SegmentedControl } from '@/components/ui';
 import { pagesApi, type PageItem } from '@/lib/dashboards/api';
 import { TEMPLATES, withTheme, type PageTemplate } from '@/lib/dashboards/templates';
 import { useAction } from '@/lib/ops/util';
-import { Chip, Label, Sheet, SmallBtn, kitStyles, useToast } from '@/components/ops/kit';
+import { Chip, Label, Sheet, SmallBtn, useOpsStyles, useToast } from '@/components/ops/kit';
 
 export default function TemplateGallery({ bots, onClose, onCreated }: { bots: any[]; onClose: () => void; onCreated?: (p: PageItem) => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const [sel, setSel] = useState<PageTemplate>(TEMPLATES[0]);
-  const [tm, setTm] = useState<'light' | 'dark'>('light');
+  const [tm, setTm] = useState<'light' | 'dark'>(t.isDark ? 'dark' : 'light');
   const [ask, setAsk] = useState('');
   const [made, setMade] = useState<{ tpl: string; page: PageItem } | null>(null);
   const [busy, run] = useAction(toast);
@@ -37,21 +40,39 @@ export default function TemplateGallery({ bots, onClose, onCreated }: { bots: an
   return (
     <Sheet visible full title="Galeria de modelos" onClose={onClose}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-        {TEMPLATES.map((t) => <Chip key={t.id} icon={t.icon} label={t.name} on={t.id === sel.id} onPress={() => setSel(t)} />)}
+        {TEMPLATES.map((tpl) => <Chip key={tpl.id} icon={tpl.icon} label={tpl.name} on={tpl.id === sel.id} onPress={() => setSel(tpl)} />)}
       </ScrollView>
-      <Text style={kitStyles.muted}>{sel.desc}</Text>
-      <View style={kitStyles.wrap}>
-        <Chip icon="sunny-outline" label="Claro" on={tm === 'light'} onPress={() => setTm('light')} />
-        <Chip icon="moon-outline" label="Escuro" on={tm === 'dark'} onPress={() => setTm('dark')} />
-      </View>
-      <View style={{ height: 380, borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: theme.border }}>
+      <Text style={ops.muted}>{sel.desc}</Text>
+      <SegmentedControl
+        value={tm}
+        onChange={setTm}
+        options={[
+          { value: 'light', label: 'Claro' },
+          { value: 'dark', label: 'Escuro' },
+        ]}
+      />
+      <View style={{ height: 380, borderRadius: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: t.border }}>
         <WebView key={sel.id + tm} source={{ html: doc }} originWhitelist={['*']} javaScriptEnabled style={{ flex: 1 }} />
       </View>
-      <SmallBtn block variant="primary" icon="sparkles-outline" busy={busy === 'create'} disabled={made?.tpl === sel.id}
-        label={made?.tpl === sel.id ? 'Página criada ✓' : 'Usar este modelo'} onPress={create} />
+      <SmallBtn
+        block
+        variant="primary"
+        icon={made?.tpl === sel.id ? 'checkmark-circle' : 'sparkles-outline'}
+        sf={made?.tpl === sel.id ? 'checkmark.circle.fill' : 'sparkles'}
+        busy={busy === 'create'}
+        disabled={made?.tpl === sel.id}
+        label={made?.tpl === sel.id ? 'Página criada' : 'Usar este modelo'}
+        onPress={create}
+      />
       <Label>Pedir ajuste ao bot</Label>
-      <TextInput style={[kitStyles.input, { minHeight: 80, textAlignVertical: 'top' }]} multiline value={ask} onChangeText={setAsk}
-        placeholder="Ex.: trocar para destino Lisboa e adicionar seção de hotéis" placeholderTextColor={theme.muted} />
+      <TextInput
+        style={[ops.input, { minHeight: 80, textAlignVertical: 'top' }]}
+        multiline
+        value={ask}
+        onChangeText={setAsk}
+        placeholder="Ex.: trocar para destino Lisboa e adicionar seção de hotéis"
+        placeholderTextColor={t.muted}
+      />
       <SmallBtn block label="Pedir ajuste" busy={busy === 'ask'} disabled={!ask.trim()} onPress={request} />
     </Sheet>
   );

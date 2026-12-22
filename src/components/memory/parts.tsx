@@ -1,44 +1,82 @@
 // Peças da tela Memória: campos, busca, visualizador, editor e "Sugerir mudança".
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
+import { SegmentedControl } from '@/components/ui';
 import { Md } from '@/components/chat/Md';
-import { Chip, Label, Sheet, SmallBtn, confirmAsk, kitStyles, mono, useToast } from '@/components/ops/kit';
+import { Chip, Label, Sheet, SmallBtn, confirmAsk, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import { AREA_OPTIONS, LOCAL_TYPES, SuggestItem, suggestChange } from '@/lib/memory/api';
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  const ops = useOpsStyles();
   return (
     <View style={{ gap: 4 }}>
       <Label>{label}</Label>
       {children}
-      {hint ? <Text style={kitStyles.muted}>{hint}</Text> : null}
+      {hint ? <Text style={ops.muted}>{hint}</Text> : null}
     </View>
   );
 }
 
 export function SearchBox({ value, onChange, placeholder = 'Buscar' }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
+  const t = useTheme();
   return (
-    <View style={s.search}>
-      <Ionicons name="search" size={16} color={theme.muted} />
-      <TextInput value={value} onChangeText={onChange} placeholder={placeholder} placeholderTextColor={theme.muted}
-        style={{ flex: 1, color: theme.text, fontSize: 15, paddingVertical: 9 }} autoCorrect={false} autoCapitalize="none" returnKeyType="search" clearButtonMode="while-editing" />
-      {value ? <Pressable hitSlop={8} onPress={() => onChange('')} accessibilityLabel="Limpar"><Ionicons name="close-circle" size={16} color={theme.muted} /></Pressable> : null}
-    </View>
+    <GlassSurface style={staticStyles.search}>
+      <NativeIcon sf="magnifyingglass" fallback="search" size={16} color={t.muted} />
+      <TextInput
+        value={value}
+        onChangeText={onChange}
+        placeholder={placeholder}
+        placeholderTextColor={t.muted}
+        selectionColor={t.accent}
+        style={[staticStyles.searchInput, { color: t.text }]}
+        autoCorrect={false}
+        autoCapitalize="none"
+        returnKeyType="search"
+        clearButtonMode="while-editing"
+      />
+      {value ? (
+        <Pressable
+          hitSlop={8}
+          onPress={() => {
+            haptic.light();
+            onChange('');
+          }}
+          accessibilityLabel="Limpar"
+        >
+          <NativeIcon sf="xmark.circle.fill" fallback="close-circle" size={16} color={t.muted} />
+        </Pressable>
+      ) : null}
+    </GlassSurface>
   );
 }
 
 export function Input(props: React.ComponentProps<typeof TextInput> & { code?: boolean }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const { code, style, ...rest } = props;
-  return <TextInput placeholderTextColor={theme.muted} {...rest}
-    style={[kitStyles.input, rest.multiline && { minHeight: 120, textAlignVertical: 'top' }, code && { fontFamily: mono, fontSize: 13 }, style]} />;
+  return (
+    <TextInput
+      placeholderTextColor={t.muted}
+      selectionColor={t.accent}
+      {...rest}
+      style={[
+        ops.input,
+        rest.multiline && { minHeight: 120, textAlignVertical: 'top' },
+        code && { fontFamily: mono, fontSize: 13 },
+        style,
+      ]}
+    />
+  );
 }
 
 // ---------- visualizador ----------
 export function Viewer({ visible, title, meta, body, onEdit, onDelete, onSuggest, onClose }: {
   visible: boolean; title: string; meta?: React.ReactNode; body?: string | null; onEdit?: () => void; onDelete?: () => void; onSuggest?: () => void; onClose: () => void;
 }) {
+  const t = useTheme();
   return (
     <Sheet visible={visible} full title={title} onClose={onClose}>
       {meta ? <View style={{ gap: 4 }}>{meta}</View> : null}
@@ -47,22 +85,28 @@ export function Viewer({ visible, title, meta, body, onEdit, onDelete, onSuggest
         {onEdit ? <SmallBtn icon="create-outline" label="Editar" onPress={onEdit} /> : null}
         {onDelete ? <SmallBtn variant="danger" icon="trash-outline" label="Apagar" onPress={onDelete} /> : null}
       </View>
-      {body == null ? <ActivityIndicator color={theme.accent} style={{ marginTop: 12 }} /> : <Md text={body} />}
+      {body == null ? <ActivityIndicator color={t.accent} style={{ marginTop: 12 }} /> : <Md text={body} />}
     </Sheet>
   );
 }
 
-export const Code = ({ children }: { children: React.ReactNode }) => (
-  <Text style={{ fontFamily: mono, color: theme.text, fontSize: 12.5 }} selectable>{children}</Text>
-);
+export function Code({ children }: { children: React.ReactNode }) {
+  const t = useTheme();
+  return (
+    <Text style={{ fontFamily: mono, color: t.text, fontSize: 12.5 }} selectable>
+      {children}
+    </Text>
+  );
+}
 
 // ---------- editor ----------
 export function Editor({ initial, local, onSave, onClose }: { initial: any; local?: boolean; onSave: (v: any) => Promise<void>; onClose: () => void }) {
+  const t = useTheme();
   const [v, setV] = useState<any>(initial);
   const [tab, setTab] = useState<'edit' | 'preview'>('edit');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const set = (k: string) => (t: string) => setV((cur: any) => ({ ...cur, [k]: t }));
+  const set = (k: string) => (val: string) => setV((cur: any) => ({ ...cur, [k]: val }));
   const isNew = !initial.exists;
   const dirty = JSON.stringify(v) !== JSON.stringify(initial);
   const handleClose = async () => {
@@ -90,15 +134,26 @@ export function Editor({ initial, local, onSave, onClose }: { initial: any; loca
   };
 
   return (
-    <Sheet visible full title={isNew ? 'Nova' : 'Editar'} onClose={handleClose}
-      right={<SmallBtn variant="primary" label="Salvar" busy={busy} onPress={submit} />}>
-      <View style={kitStyles.wrap}>
-        <Chip label="Editar" on={tab === 'edit'} onPress={() => setTab('edit')} />
-        <Chip label="Visualizar" on={tab === 'preview'} onPress={() => setTab('preview')} />
-      </View>
-      {err ? <Text style={{ color: theme.danger, fontSize: 13 }}>{err}</Text> : null}
+    <Sheet
+      visible
+      full
+      title={isNew ? 'Nova' : 'Editar'}
+      onClose={handleClose}
+      right={<SmallBtn variant="primary" label="Salvar" busy={busy} onPress={submit} />}
+    >
+      <SegmentedControl
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'edit', label: 'Editar' },
+          { value: 'preview', label: 'Visualizar' },
+        ]}
+      />
+      {err ? <Text style={{ color: t.danger, fontSize: 13 }}>{err}</Text> : null}
       {tab === 'preview' ? (
-        <View style={s.preview}><Md text={previewText || ''} /></View>
+        <View style={[staticStyles.preview, { backgroundColor: t.card, borderRadius: t.radius, borderColor: t.border }]}>
+          <Md text={previewText || ''} />
+        </View>
       ) : local ? (
         isNew ? (
           <>
@@ -134,6 +189,7 @@ export function Editor({ initial, local, onSave, onClose }: { initial: any; loca
 export function SuggestSheet({ item, onClose }: { item: SuggestItem; onClose: () => void }) {
   const toast = useToast();
   const router = useRouter();
+  const ops = useOpsStyles();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const send = async () => {
@@ -146,16 +202,55 @@ export function SuggestSheet({ item, onClose }: { item: SuggestItem; onClose: ()
   };
   return (
     <Sheet visible title="Sugerir mudança" onClose={onClose}>
-      <Text style={kitStyles.muted}>Abre uma conversa nova com a IA, já com "{item.label}" como contexto.</Text>
+      <Text style={ops.muted}>Abre uma conversa nova com a IA, já com &quot;{item.label}&quot; como contexto.</Text>
       <Input multiline autoFocus value={text} onChangeText={setText} placeholder="Ex.: isso está desatualizado, o número mudou para…" />
       <SmallBtn block variant="primary" icon="chatbubble-ellipses-outline" label="Abrir conversa" busy={busy} disabled={!text.trim()} onPress={send} />
     </Sheet>
   );
 }
 
-export const s = StyleSheet.create({
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: theme.cardAlt, borderRadius: 12, paddingHorizontal: 12 },
-  preview: { backgroundColor: theme.cardAlt, borderRadius: 12, padding: 12 },
-  row: { padding: 12, borderRadius: 14, backgroundColor: theme.card, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  title: { color: theme.text, fontSize: 15, fontWeight: '700', flexShrink: 1 },
+export function useMemoryPartStyles() {
+  const t = useTheme();
+  return useMemo(
+    () =>
+      StyleSheet.create({
+        row: {
+          padding: 14,
+          borderRadius: t.radius,
+          backgroundColor: t.card,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: t.border,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+        },
+        title: {
+          color: t.text,
+          fontSize: 15.5,
+          fontWeight: '600',
+          flexShrink: 1,
+          letterSpacing: -0.15,
+        },
+      }),
+    [t],
+  );
+}
+
+const staticStyles = StyleSheet.create({
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 15,
+    paddingVertical: 10,
+  },
+  preview: {
+    padding: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
 });

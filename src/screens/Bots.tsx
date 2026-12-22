@@ -1,15 +1,16 @@
 // Bots: lista por time, busca, favoritos, ficha com avatar animado, edição, memória, histórico, templates e importação.
 import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File as FsFile, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
+import { GlassPill, SectionHeader } from '@/components/ui';
 import { botsApi } from '@/lib/bots/api';
 import { useAction, useLoad } from '@/lib/ops/util';
-import { Badge, Chip, ErrorLine, MenuRow, Sheet, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, useToast } from '@/components/ops/kit';
+import { Badge, Chip, ErrorLine, MenuRow, Sheet, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
 import BotAvatar from '@/components/ops/BotAvatar';
 import BotAnimatedAvatar from '@/components/bots/BotAnimatedAvatar';
 import { APPROVAL_LABEL, BotFormSheet, HistorySheet, ImportSheet, MemorySheet, TemplatesSheet } from '@/components/bots/sheets';
@@ -39,6 +40,8 @@ const FAV_STRIP = 5;
 type Row = { key: string; type: 'team' | 'bot'; team?: string; count?: number; bot?: any };
 
 function Inner() {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string }>();
@@ -64,7 +67,11 @@ function Inner() {
     AsyncStorage.getItem(LAYOUT_KEY).then((v) => { if (v === 'list') setLayout('list'); }).catch(() => {});
     AsyncStorage.getItem(FAV_KEY).then((v) => { try { const a = JSON.parse(v || 'null'); if (Array.isArray(a)) setFavIds(a); } catch {} }).catch(() => {});
   }, []);
-  const setLayoutPref = (v: 'grid' | 'list') => { setLayout(v); AsyncStorage.setItem(LAYOUT_KEY, v).catch(() => {}); };
+  const setLayoutPref = (v: 'grid' | 'list') => {
+    glassHaptic.selection();
+    setLayout(v);
+    AsyncStorage.setItem(LAYOUT_KEY, v).catch(() => {});
+  };
 
   const botList: any[] = Array.isArray(bots.data) ? bots.data : [];
   const defaultBot = botList.find((b) => b.isDefault || b.id === 'default') || null;
@@ -159,24 +166,45 @@ function Inner() {
   const botMenu = (b: any) => setMenuFor(b);
 
   const renderBot = (b: any) => (
-    <Pressable onPress={() => setDetailId(b.id)} onLongPress={() => { haptic('medium'); botMenu(b); }} delayLongPress={350} style={({ pressed }) => [s.card, pressed && { opacity: 0.75 }]}>
+    <Pressable
+      onPress={() => { glassHaptic.selection(); setDetailId(b.id); }}
+      onLongPress={() => { haptic('medium'); botMenu(b); }}
+      delayLongPress={350}
+      style={({ pressed }) => [
+        s.card,
+        {
+          backgroundColor: t.card,
+          borderRadius: t.radius,
+          borderColor: t.border,
+          opacity: pressed ? 0.8 : 1,
+        },
+      ]}
+    >
       <View style={kitStyles.row}>
-        <View><BotAvatar bot={b} size={layout === 'list' ? 36 : 44} />{runningBots.has(b.id) ? <View style={s.live} /> : null}</View>
+        <View>
+          <BotAvatar bot={b} size={layout === 'list' ? 36 : 44} />
+          {runningBots.has(b.id) ? <View style={[s.live, { backgroundColor: t.ok, borderColor: t.card }]} /> : null}
+        </View>
         <View style={{ flex: 1 }}>
           <View style={kitStyles.row}>
-            <Text style={s.name} numberOfLines={1}>{b.name}</Text>
+            <Text style={[s.name, { color: t.text }]} numberOfLines={1}>{b.name}</Text>
             {b.isDefault ? <Badge small>padrão</Badge> : null}
             {b.avatarGenerating ? <Badge kind="warn" small>Gerando…</Badge> : null}
           </View>
-          <Text style={kitStyles.muted}>{b.chats || 0} conversas</Text>
+          <Text style={ops.muted}>{b.chats || 0} conversas</Text>
         </View>
         <Pressable hitSlop={10} onPress={() => toggleFav(b)} accessibilityLabel={(isFav(b) ? 'Remover dos favoritos: ' : 'Fixar nos favoritos: ') + b.name}>
-          <Ionicons name={isFav(b) ? 'star' : 'star-outline'} size={20} color={isFav(b) ? theme.warn : theme.muted} />
+          <NativeIcon
+            sf={isFav(b) ? 'star.fill' : 'star'}
+            fallback={isFav(b) ? 'star' : 'star-outline'}
+            size={20}
+            color={isFav(b) ? t.warn : t.muted}
+          />
         </Pressable>
       </View>
       {layout === 'grid' ? (
         <>
-          <Text style={kitStyles.muted} numberOfLines={2}>{b.description || 'Sem descrição.'}</Text>
+          <Text style={ops.muted} numberOfLines={2}>{b.description || 'Sem descrição.'}</Text>
           <View style={kitStyles.wrap}>
             <Badge small>{provLabel(b) || 'modelo padrão'}</Badge>
             {botAutoChip(b) ? <Badge small>{botAutoChip(b)}</Badge> : null}
@@ -195,29 +223,63 @@ function Inner() {
   const header = (
     <View style={{ gap: 10, paddingBottom: 6 }}>
       <ErrorLine error={bots.error} onRetry={() => bots.reload()} />
-      <View style={s.search}>
-        <Ionicons name="search" size={15} color={theme.muted} />
-        <TextInput value={q} onChangeText={setQ} placeholder={`Buscar entre ${botList.length} bots…`} placeholderTextColor={theme.muted} style={{ flex: 1, color: theme.text, paddingVertical: 9 }} autoCapitalize="none" clearButtonMode="while-editing" />
-        {q ? <Pressable hitSlop={8} onPress={() => setQ('')} accessibilityLabel="Limpar busca"><Ionicons name="close-circle" size={17} color={theme.muted} /></Pressable> : null}
+      <View style={[s.search, { backgroundColor: t.sunken }]}>
+        <NativeIcon sf="magnifyingglass" fallback="search" size={16} color={t.muted} />
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          placeholder={`Buscar entre ${botList.length} bots…`}
+          placeholderTextColor={t.muted}
+          style={{ flex: 1, color: t.text, paddingVertical: 10, fontSize: 15 }}
+          autoCapitalize="none"
+          clearButtonMode="while-editing"
+        />
+        {q ? (
+          <Pressable hitSlop={8} onPress={() => setQ('')} accessibilityLabel="Limpar busca">
+            <NativeIcon sf="xmark.circle.fill" fallback="close-circle" size={17} color={t.muted} />
+          </Pressable>
+        ) : null}
       </View>
       <View style={kitStyles.row}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }} style={{ flex: 1 }}>
           <Chip label={`Todos (${botList.length})`} on={team === 'all'} onPress={() => setTeam('all')} />
           {teams.filter((tm) => teamCount(tm)).map((tm) => <Chip key={tm} label={`${tm} (${teamCount(tm)})`} on={team === tm} onPress={() => setTeam(tm)} />)}
         </ScrollView>
-        <Pressable hitSlop={8} onPress={() => setLayoutPref(layout === 'grid' ? 'list' : 'grid')} accessibilityLabel={layout === 'grid' ? 'Lista compacta' : 'Grade'}>
-          <Ionicons name={layout === 'grid' ? 'list' : 'grid-outline'} size={20} color={theme.muted} />
-        </Pressable>
+        <GlassPill
+          icon={layout === 'grid' ? { sf: 'list.bullet', fallback: 'list', color: t.text } : { sf: 'square.grid.2x2', fallback: 'grid-outline', color: t.text }}
+          onPress={() => setLayoutPref(layout === 'grid' ? 'list' : 'grid')}
+          style={{ minHeight: 34, paddingHorizontal: 10, paddingVertical: 6 }}
+        />
       </View>
       {showFavs ? (
         <View style={{ gap: 6 }}>
-          <View style={kitStyles.row}><Ionicons name="star" size={14} color={theme.warn} /><Text style={s.sec}>Favoritos e mais usados</Text><Text style={kitStyles.muted}>{favStrip.length}</Text></View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          <SectionHeader
+            first
+            title="Favoritos e mais usados"
+            right={<Badge small>{String(favStrip.length)}</Badge>}
+          />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
             {favStrip.map((b) => (
-              <Pressable key={b.id} onPress={() => setDetailId(b.id)} style={s.fav}>
-                <View style={kitStyles.row}><BotAvatar bot={b} size={30} /><View style={{ flex: 1 }} /><Text style={kitStyles.muted}>{b.chats || 0}</Text></View>
-                <Text style={{ color: theme.text, fontWeight: '700' }} numberOfLines={1}>{b.name}</Text>
-                <Text style={kitStyles.muted} numberOfLines={1}>{botTeam(b)}</Text>
+              <Pressable
+                key={b.id}
+                onPress={() => { glassHaptic.selection(); setDetailId(b.id); }}
+                style={({ pressed }) => [
+                  s.fav,
+                  {
+                    backgroundColor: t.card,
+                    borderRadius: 18,
+                    borderColor: t.border,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <View style={kitStyles.row}>
+                  <BotAvatar bot={b} size={30} />
+                  <View style={{ flex: 1 }} />
+                  <Text style={ops.muted}>{b.chats || 0}</Text>
+                </View>
+                <Text style={{ color: t.text, fontWeight: '700', fontSize: 14.5 }} numberOfLines={1}>{b.name}</Text>
+                <Text style={ops.muted} numberOfLines={1}>{botTeam(b)}</Text>
               </Pressable>
             ))}
           </ScrollView>
@@ -227,27 +289,35 @@ function Inner() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
       <FlatList
         data={rows}
         keyExtractor={(r) => r.key}
         ListHeaderComponent={header}
         renderItem={({ item: r }) => r.type === 'team'
-          ? <View style={[kitStyles.row, { marginTop: 8 }]}><Text style={s.sec}>{r.team}</Text><Badge>{String(r.count)}</Badge></View>
+          ? <SectionHeader title={r.team} right={<Badge small>{String(r.count)}</Badge>} />
           : renderBot(r.bot)}
         ListEmptyComponent={bots.data ? (
-          <View style={{ alignItems: 'center', gap: 6, marginTop: 30 }}>
-            <Text style={{ color: theme.text, fontWeight: '700' }}>{ql ? `Nenhum bot encontrado para "${q}"` : 'Nenhum bot neste time'}</Text>
-            <Text style={kitStyles.muted}>Tente buscar por nome, time ({BOT_TEAMS.join(', ')}) ou tarefa.</Text>
+          <View style={{ alignItems: 'center', gap: 8, marginTop: 30 }}>
+            <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }}>{ql ? `Nenhum bot encontrado para "${q}"` : 'Nenhum bot neste time'}</Text>
+            <Text style={ops.muted}>Tente buscar por nome, time ({BOT_TEAMS.join(', ')}) ou tarefa.</Text>
             <SmallBtn label="Limpar busca" onPress={() => { setQ(''); setTeam('all'); }} />
           </View>
         ) : undefined}
-        contentContainerStyle={{ padding: 14, gap: 8, paddingBottom: 100 }}
+        contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 104 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        refreshControl={<RefreshControl refreshing={bots.refreshing} onRefresh={() => { bots.refresh(); ov.reload(); }} tintColor={theme.accent} />}
+        refreshControl={<RefreshControl refreshing={bots.refreshing} onRefresh={() => { bots.refresh(); ov.reload(); }} tintColor={t.accent} colors={[t.accent]} />}
       />
-      <Pressable accessibilityLabel="Adicionar bot" onPress={() => setAddOpen(true)} style={s.fab}><Ionicons name="add" size={26} color={theme.accentText} /></Pressable>
+      <Pressable
+        accessibilityLabel="Adicionar bot"
+        onPress={() => { glassHaptic.light(); setAddOpen(true); }}
+        style={({ pressed }) => [s.fabWrap, { opacity: pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] }]}
+      >
+        <GlassSurface isInteractive tintColor={t.accent} style={[s.fab, { borderColor: t.accent + '66' }]}>
+          <NativeIcon sf="plus" fallback="add" size={24} color={t.accent} weight="bold" />
+        </GlassSurface>
+      </Pressable>
 
       <Sheet visible={addOpen} title="Novo bot" onClose={() => setAddOpen(false)}>
         <MenuRow icon="add" label="Novo bot" onPress={() => { setAddOpen(false); setForm({}); }} />
@@ -272,8 +342,11 @@ function Inner() {
           <>
             <View style={{ alignItems: 'center', gap: 8 }}>
               <BotAnimatedAvatar bot={sel} size={96} state={runningBots.has(sel.id) ? 'thinking' : 'idle'} />
-              <View style={kitStyles.row}><Text style={{ color: theme.text, fontSize: 20, fontWeight: '800' }}>{sel.name}</Text>{sel.isDefault ? <Badge>padrão</Badge> : null}</View>
-              <Text style={[kitStyles.muted, { textAlign: 'center' }]}>{sel.description || 'Sem descrição.'}</Text>
+              <View style={kitStyles.row}>
+                <Text style={{ color: t.text, fontSize: 20, fontWeight: '700', letterSpacing: -0.3 }}>{sel.name}</Text>
+                {sel.isDefault ? <Badge>padrão</Badge> : null}
+              </View>
+              <Text style={[ops.muted, { textAlign: 'center' }]}>{sel.description || 'Sem descrição.'}</Text>
               <View style={[kitStyles.wrap, { justifyContent: 'center' }]}>
                 <Badge kind="info">{botTeam(sel)}</Badge>
                 {runningBots.has(sel.id) ? <Badge kind="ok">Ativo</Badge> : null}
@@ -301,11 +374,11 @@ function Inner() {
 }
 
 const s = StyleSheet.create({
-  card: { gap: 8, padding: 12, borderRadius: 16, backgroundColor: theme.card, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  name: { color: theme.text, fontSize: 16, fontWeight: '800', flexShrink: 1 },
-  sec: { color: theme.text, fontSize: 15, fontWeight: '800' },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: theme.cardAlt },
-  fav: { width: 130, gap: 4, padding: 10, borderRadius: 14, backgroundColor: theme.card, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
-  live: { position: 'absolute', right: -1, bottom: -1, width: 11, height: 11, borderRadius: 6, backgroundColor: theme.ok, borderWidth: 2, borderColor: theme.card },
-  fab: { position: 'absolute', right: 18, bottom: 22, width: 54, height: 54, borderRadius: 27, backgroundColor: theme.accent, alignItems: 'center', justifyContent: 'center', elevation: 6, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 8 },
+  card: { gap: 10, padding: 15, borderWidth: StyleSheet.hairlineWidth },
+  name: { fontSize: 16, fontWeight: '700', flexShrink: 1, letterSpacing: -0.2 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 14 },
+  fav: { width: 134, gap: 4, padding: 12, borderWidth: StyleSheet.hairlineWidth },
+  live: { position: 'absolute', right: -1, bottom: -1, width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
+  fabWrap: { position: 'absolute', right: 18, bottom: 24 },
+  fab: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
 });

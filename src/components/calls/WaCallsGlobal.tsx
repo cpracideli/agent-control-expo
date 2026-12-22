@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { GlassSurface, NativeIcon } from '@/components/glass';
 import { formatDuration, formatPeer, useRingHaptics, useWaCalls, waActions } from '@/lib/calls/wacalls';
 import { SmallBtn, ToastHost, useToast } from '@/components/ops/kit';
 
@@ -15,6 +16,7 @@ function Notice() {
 }
 
 export default function WaCallsGlobal() {
+  const t = useTheme();
   const wa = useWaCalls(true);
   const insets = useSafeAreaInsets();
   const [, tick] = useState(0);
@@ -30,33 +32,48 @@ export default function WaCallsGlobal() {
     <ToastHost>
       <Notice />
       <Modal visible={Boolean(inc)} transparent animationType="fade" onRequestClose={() => waActions.rejectIncoming()} statusBarTranslucent>
-        <View style={[s.wrap, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
-          <Text style={s.kicker}>Chamada recebida · WhatsApp</Text>
-          <Text style={s.peer}>{formatPeer(inc?.peer)}</Text>
-          <Text style={s.note}>Áudio ao vivo ainda não é suportado no app nativo.</Text>
+        <View
+          style={[
+            s.wrap,
+            {
+              backgroundColor: t.isDark ? 'rgba(0,0,0,0.92)' : 'rgba(242,242,247,0.95)',
+              paddingTop: insets.top + 24,
+              paddingBottom: insets.bottom + 24,
+            },
+          ]}
+        >
+          <View style={[s.avatarBadge, { backgroundColor: t.ok + '22', borderColor: t.ok + '55' }]}>
+            <NativeIcon sf="phone.arrow.down.left" fallback="call-outline" size={32} color={t.ok} weight="semibold" />
+          </View>
+          <Text style={[s.kicker, { color: t.muted }]}>Chamada recebida · WhatsApp</Text>
+          <Text style={[s.peer, { color: t.text }]}>{formatPeer(inc?.peer)}</Text>
+          <Text style={[s.note, { color: t.muted }]}>Áudio ao vivo ainda não é suportado no app nativo.</Text>
           <View style={s.actions}>
-            <SmallBtn variant="danger" icon="close" label="Recusar" onPress={() => waActions.rejectIncoming()} />
-            <SmallBtn variant="primary" icon="call" label="Atender" onPress={() => waActions.acceptIncoming()} />
+            <SmallBtn variant="danger" icon="close" sf="phone.down.fill" label="Recusar" onPress={() => waActions.rejectIncoming()} />
+            <SmallBtn variant="primary" icon="call" sf="phone.fill" label="Atender" onPress={() => waActions.acceptIncoming()} />
           </View>
         </View>
       </Modal>
       {ac ? (
-        <View style={[s.banner, { top: insets.top + 6 }]}>
-          <View style={s.dot} />
-          <Text style={{ color: theme.text, flex: 1, fontWeight: '700' }} numberOfLines={1}>{formatPeer(ac.peer)} · {ac.connectedAt ? formatDuration(Date.now() - ac.connectedAt) : ac.status}</Text>
-          <SmallBtn variant="danger" icon="call" label="Desligar" onPress={() => waActions.hangupCall()} />
-        </View>
+        <GlassSurface style={[s.banner, { top: insets.top + 8, borderColor: t.ok + '66' }]}>
+          <View style={[s.dot, { backgroundColor: t.ok }]} />
+          <Text style={{ color: t.text, flex: 1, fontWeight: '700', fontSize: 14 }} numberOfLines={1}>
+            {formatPeer(ac.peer)} · {ac.connectedAt ? formatDuration(Date.now() - ac.connectedAt) : ac.status}
+          </Text>
+          <SmallBtn variant="danger" icon="call" sf="phone.down.fill" label="Desligar" onPress={() => waActions.hangupCall()} />
+        </GlassSurface>
       ) : null}
     </ToastHost>
   );
 }
 
 const s = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: 'rgba(11,16,32,0.96)', alignItems: 'center', justifyContent: 'center', gap: 14, paddingHorizontal: 24 },
-  kicker: { color: theme.muted, fontSize: 14, fontWeight: '700' },
-  peer: { color: theme.text, fontSize: 28, fontWeight: '800', textAlign: 'center' },
-  note: { color: theme.muted, fontSize: 12.5, textAlign: 'center' },
+  wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, paddingHorizontal: 24 },
+  avatarBadge: { width: 72, height: 72, borderRadius: 36, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
+  kicker: { fontSize: 14, fontWeight: '600' },
+  peer: { fontSize: 28, fontWeight: '700', textAlign: 'center', letterSpacing: -0.5 },
+  note: { fontSize: 13, textAlign: 'center' },
   actions: { flexDirection: 'row', gap: 16, marginTop: 20 },
-  banner: { position: 'absolute', left: 12, right: 12, flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 14, backgroundColor: theme.card, borderWidth: 1, borderColor: theme.ok + '66', zIndex: 98 },
-  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: theme.ok },
+  banner: { position: 'absolute', left: 14, right: 14, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20, borderWidth: 1, zIndex: 98 },
+  dot: { width: 9, height: 9, borderRadius: 5 },
 });

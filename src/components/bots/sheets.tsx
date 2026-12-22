@@ -1,16 +1,17 @@
 // Folhas de Bots: formulário, memória, histórico, templates e importação.
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { File as FsFile } from 'expo-file-system';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { NativeIcon, haptic } from '@/components/glass';
+import { Card, SegmentedControl } from '@/components/ui';
 import { botsApi } from '@/lib/bots/api';
 import { dateTime, useAction, useLoad } from '@/lib/ops/util';
-import { Badge, Chip, ErrorLine, Label, Sheet, SmallBtn, kitStyles, useToast } from '@/components/ops/kit';
+import { Badge, Chip, ErrorLine, Label, Sheet, SmallBtn, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import BotAvatar from '@/components/ops/BotAvatar';
 
 export const COLORS = ['#0a84ff', '#30d158', '#ff9f0a', '#ff375f', '#bf5af2', '#64d2ff', '#ffd60a', '#8e8e93'];
@@ -19,14 +20,22 @@ const AUTO_OPTS: [string, string][] = [['', 'Herdar'], ['on', 'Ligado'], ['off',
 const APPROVAL: [string, string][] = [['auto', 'Auto (ações sensíveis)'], ['when_asked', 'Só quando eu pedir'], ['ask', 'Sempre perguntar'], ['handoff', 'Passar para mim (Handoff)'], ['never', 'Nunca perguntar']];
 export const APPROVAL_LABEL: Record<string, string> = { auto: 'Aprovação: Auto', when_asked: 'Só quando pedido', ask: 'Sempre pergunta', handoff: 'Handoff (usuário)', never: 'Sem aprovação' };
 
-const Check = ({ on, onChange, children }: { on: boolean; onChange: (v: boolean) => void; children: React.ReactNode }) => (
-  <View style={kitStyles.row}><Switch value={on} onValueChange={onChange} /><Text style={{ color: theme.text, flex: 1, fontSize: 13.5 }}>{children}</Text></View>
-);
+function Check({ on, onChange, children }: { on: boolean; onChange: (v: boolean) => void; children: React.ReactNode }) {
+  const t = useTheme();
+  return (
+    <View style={kitStyles.row}>
+      <Switch value={on} onValueChange={onChange} />
+      <Text style={{ color: t.text, flex: 1, fontSize: 13.5, lineHeight: 19 }}>{children}</Text>
+    </View>
+  );
+}
 const Choice = ({ options, value, onChange }: { options: [string, string][]; value: string; onChange: (v: string) => void }) => (
   <View style={kitStyles.wrap}>{options.map(([v, l]) => <Chip key={v || 'x'} label={l} on={value === v} onPress={() => onChange(v)} />)}</View>
 );
 
 export function BotFormSheet({ initial, defaultBot, providers, mcpNames, onClose, onSaved }: { initial: any; defaultBot: any; providers: any; mcpNames: string[]; onClose: () => void; onSaved: (b: any) => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const editing = Boolean(initial?.id);
   const [f, setF] = useState<any>(() => ({ name: '', emoji: '✨', avatar: '', color: COLORS[0], description: '', instructions: '', provider: '', model: '', effort: '', agyModel: '', agyEffort: '', dsModel: '', memory: 'own', approvalMode: 'auto', allowRules: '', blockRules: '', policyEnforce: false, sandboxed: false, mcp: null, ...initial, autoTier: initial?.autoTier || '', autoProvider: initial?.autoProvider || '' }));
@@ -85,36 +94,43 @@ export function BotFormSheet({ initial, defaultBot, providers, mcpNames, onClose
   return (
     <Sheet visible full title={editing ? `Editar ${initial.name}` : 'Novo bot'} onClose={onClose}>
       <Label>Nome</Label>
-      <TextInput style={kitStyles.input} value={f.name} onChangeText={set('name')} maxLength={40} placeholder="Pesquisador" placeholderTextColor={theme.muted} autoFocus={!editing} />
+      <TextInput style={ops.input} value={f.name} onChangeText={set('name')} maxLength={40} placeholder="Pesquisador" placeholderTextColor={t.muted} autoFocus={!editing} />
 
       <Label>Ícone</Label>
       <View style={kitStyles.row}>
-        <View><BotAvatar bot={f} size={48} />{genBusy ? <View style={s.genSpin}><Text style={{ color: '#fff', fontSize: 10 }}>…</Text></View> : null}</View>
+        <View><BotAvatar bot={f} size={48} />{genBusy ? <View style={s.genSpin}><Text style={{ color: '#ffffff', fontSize: 10 }}>…</Text></View> : null}</View>
         <View style={[kitStyles.wrap, { flex: 1 }]}>
-          <SmallBtn icon="image-outline" label="Imagem" onPress={pickAvatar} />
-          <SmallBtn icon="color-wand-outline" label={genBusy ? 'Gerando…' : f.avatar ? 'Gerar novamente' : 'Gerar com IA'} disabled={genBusy} onPress={generate} />
+          <SmallBtn icon="image-outline" sf="photo" label="Imagem" onPress={pickAvatar} />
+          <SmallBtn icon="color-wand-outline" sf="wand.and.stars" label={genBusy ? 'Gerando…' : f.avatar ? 'Gerar novamente' : 'Gerar com IA'} disabled={genBusy} onPress={generate} />
           {f.avatar ? <SmallBtn variant="ghost" label="Remover imagem" onPress={() => set('avatar')('')} /> : null}
         </View>
       </View>
-      <TextInput style={kitStyles.input} value={hint} onChangeText={setHint} maxLength={140} placeholder="Acessório/detalhe opcional para o fantasminha 3D (ex.: envelope, ferramentas, telescópio)…" placeholderTextColor={theme.muted} />
+      <TextInput style={ops.input} value={hint} onChangeText={setHint} maxLength={140} placeholder="Acessório/detalhe opcional para o fantasminha 3D (ex.: envelope, ferramentas, telescópio)…" placeholderTextColor={t.muted} />
       {!editing && !f.avatar ? <Check on={autoGen} onChange={setAutoGen}>Gerar avatar 3D com IA automaticamente em segundo plano ao criar</Check> : null}
       <View style={kitStyles.wrap}>
-        <TextInput style={[kitStyles.input, { width: 64, textAlign: 'center' }]} value={f.emoji} onChangeText={set('emoji')} maxLength={8} accessibilityLabel="Emoji" />
+        <TextInput style={[ops.input, { width: 64, textAlign: 'center' }]} value={f.emoji} onChangeText={set('emoji')} maxLength={8} accessibilityLabel="Emoji" />
         {EMOJIS.map((x) => <Chip key={x} label={x} on={f.emoji === x} onPress={() => setF({ ...f, emoji: x, avatar: '' })} />)}
       </View>
 
       <Label>Cor</Label>
       <View style={kitStyles.wrap}>
-        {COLORS.map((c) => <Pressable key={c} accessibilityLabel={c} onPress={() => set('color')(c)} style={[s.dot, { backgroundColor: c }, f.color === c && s.dotOn]} />)}
+        {COLORS.map((c) => (
+          <Pressable
+            key={c}
+            accessibilityLabel={c}
+            onPress={() => { haptic.selection(); set('color')(c); }}
+            style={[s.dot, { backgroundColor: c }, f.color === c && { borderColor: t.text, borderWidth: 2.5 }]}
+          />
+        ))}
       </View>
 
       <Label>Descrição</Label>
-      <TextInput style={kitStyles.input} value={f.description} onChangeText={set('description')} maxLength={300} placeholder="Pesquisa na web e resume com fontes" placeholderTextColor={theme.muted} />
-      <Text style={kitStyles.muted}>Uma linha. Os outros bots leem isto para saber o que este faz.</Text>
+      <TextInput style={ops.input} value={f.description} onChangeText={set('description')} maxLength={300} placeholder="Pesquisa na web e resume com fontes" placeholderTextColor={t.muted} />
+      <Text style={ops.muted}>Uma linha. Os outros bots leem isto para saber o que este faz.</Text>
 
       <Label>Instruções</Label>
-      <TextInput style={[kitStyles.input, { minHeight: 150, textAlignVertical: 'top' }]} multiline value={f.instructions} onChangeText={set('instructions')} placeholder="Você é meu pesquisador. Sempre cite as fontes com link, responda em tópicos curtos e termine com uma recomendação." placeholderTextColor={theme.muted} />
-      <Text style={kitStyles.muted}>Como este bot deve agir, falar e trabalhar. As versões anteriores ficam no histórico.</Text>
+      <TextInput style={[ops.input, { minHeight: 150, textAlignVertical: 'top' }]} multiline value={f.instructions} onChangeText={set('instructions')} placeholder="Você é meu pesquisador. Sempre cite as fontes com link, responda em tópicos curtos e termine com uma recomendação." placeholderTextColor={t.muted} />
+      <Text style={ops.muted}>Como este bot deve agir, falar e trabalhar. As versões anteriores ficam no histórico.</Text>
 
       <Label>Provedor</Label>
       <View style={kitStyles.wrap}>
@@ -138,42 +154,53 @@ export function BotFormSheet({ initial, defaultBot, providers, mcpNames, onClose
 
       <Label>Memória</Label>
       <Choice options={[['own', 'Própria + geral'], ['shared', 'Só a geral']]} value={f.memory} onChange={set('memory')} />
-      <Text style={kitStyles.muted}>A memória geral do usuário vale para todos os bots.</Text>
+      <Text style={ops.muted}>A memória geral do usuário vale para todos os bots.</Text>
 
       <Label>Política de aprovação</Label>
       <Choice options={APPROVAL} value={f.approvalMode || 'auto'} onChange={set('approvalMode')} />
-      <Text style={kitStyles.muted}>Define quando o bot deve pedir aprovação via cartão antes de agir.</Text>
+      <Text style={ops.muted}>Define quando o bot deve pedir aprovação via cartão antes de agir.</Text>
 
-      <View style={s.box}>
-        <View style={kitStyles.row}><Ionicons name="color-wand-outline" size={15} color={theme.accent} /><Text style={{ color: theme.text, fontWeight: '800' }}>Roteamento Automático (/auto)</Text></View>
-        <Text style={kitStyles.muted}>Herdar segue as Configurações. Ligado/Desligado vale só para este bot; a trava da conversa tem prioridade.</Text>
-        {([['autoTier', 'Modelo automático'], ['autoProvider', 'Provedor automático']] as const).map(([k, label]) => (
-          <View key={k} style={{ gap: 4 }}><Text style={{ color: theme.text, fontSize: 13 }}>{label}</Text><Choice options={AUTO_OPTS} value={f[k] || ''} onChange={set(k)} /></View>
-        ))}
-      </View>
-
-      <Pressable onPress={() => setRulesOpen(!rulesOpen)} style={[kitStyles.row, s.box]}>
-        <Ionicons name="shield-checkmark-outline" size={15} color={theme.accent} />
-        <Text style={{ color: theme.text, fontWeight: '800', flex: 1 }}>Regras de permissão (Permitir / Bloquear)</Text>
-        <Ionicons name={rulesOpen ? 'chevron-up' : 'chevron-down'} size={16} color={theme.muted} />
-      </Pressable>
-      {rulesOpen ? (
-        <View style={{ gap: 8 }}>
-          <Check on={Boolean(f.policyEnforce)} onChange={set('policyEnforce')}><Text style={{ fontWeight: '800' }}>Aplicar regras no servidor (PreToolUse)</Text> · Valida ferramentas fora do prompt do modelo</Check>
-          <Check on={Boolean(f.sandboxed)} onChange={set('sandboxed')}><Text style={{ fontWeight: '800' }}>Sandbox isolado (chaves fora do ambiente)</Text> · Remove tokens sensíveis do env e bloqueia leitura direta de arquivos do Cofre</Check>
-          <Label>Sempre permitir sem perguntar</Label>
-          <TextInput style={[kitStyles.input, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={f.allowRules || ''} onChangeText={set('allowRules')} placeholder="Ex.: Consultar clima, ler Gmail, gerar dashboards" placeholderTextColor={theme.muted} />
-          <Label>Sempre bloquear / exigir aprovação</Label>
-          <TextInput style={[kitStyles.input, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={f.blockRules || ''} onChangeText={set('blockRules')} placeholder="Ex.: Nunca apagar e-mails, nunca enviar mensagens sem aprovação" placeholderTextColor={theme.muted} />
+      <Card>
+        <View style={kitStyles.row}>
+          <NativeIcon sf="wand.and.stars" fallback="color-wand-outline" size={16} color={t.accent} weight="semibold" />
+          <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }}>Roteamento Automático (/auto)</Text>
         </View>
-      ) : null}
+        <Text style={ops.muted}>Herdar segue as Configurações. Ligado/Desligado vale só para este bot; a trava da conversa tem prioridade.</Text>
+        {([['autoTier', 'Modelo automático'], ['autoProvider', 'Provedor automático']] as const).map(([k, label]) => (
+          <View key={k} style={{ gap: 4 }}>
+            <Text style={{ color: t.text, fontSize: 13.5, fontWeight: '500' }}>{label}</Text>
+            <Choice options={AUTO_OPTS} value={f[k] || ''} onChange={set(k)} />
+          </View>
+        ))}
+      </Card>
+
+      <Card>
+        <Pressable
+          onPress={() => { haptic.selection(); setRulesOpen(!rulesOpen); }}
+          style={kitStyles.row}
+        >
+          <NativeIcon sf="checkmark.shield" fallback="shield-checkmark-outline" size={16} color={t.accent} weight="semibold" />
+          <Text style={{ color: t.text, fontWeight: '700', fontSize: 15, flex: 1 }}>Regras de permissão (Permitir / Bloquear)</Text>
+          <NativeIcon sf={rulesOpen ? 'chevron.up' : 'chevron.down'} fallback={rulesOpen ? 'chevron-up' : 'chevron-down'} size={15} color={t.muted} weight="semibold" />
+        </Pressable>
+        {rulesOpen ? (
+          <View style={{ gap: 8, marginTop: 4 }}>
+            <Check on={Boolean(f.policyEnforce)} onChange={set('policyEnforce')}><Text style={{ fontWeight: '700' }}>Aplicar regras no servidor (PreToolUse)</Text> · Valida ferramentas fora do prompt do modelo</Check>
+            <Check on={Boolean(f.sandboxed)} onChange={set('sandboxed')}><Text style={{ fontWeight: '700' }}>Sandbox isolado (chaves fora do ambiente)</Text> · Remove tokens sensíveis do env e bloqueia leitura direta de arquivos do Cofre</Check>
+            <Label>Sempre permitir sem perguntar</Label>
+            <TextInput style={[ops.input, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={f.allowRules || ''} onChangeText={set('allowRules')} placeholder="Ex.: Consultar clima, ler Gmail, gerar dashboards" placeholderTextColor={t.muted} />
+            <Label>Sempre bloquear / exigir aprovação</Label>
+            <TextInput style={[ops.input, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={f.blockRules || ''} onChangeText={set('blockRules')} placeholder="Ex.: Nunca apagar e-mails, nunca enviar mensagens sem aprovação" placeholderTextColor={t.muted} />
+          </View>
+        ) : null}
+      </Card>
 
       <Label>Ferramentas MCP</Label>
       <Choice options={[['all', 'Todos'], ['some', 'Só os escolhidos']]} value={limited ? 'some' : 'all'} onChange={(v) => setF({ ...f, mcp: v === 'all' ? null : (limited ? f.mcp : []) })} />
-      <Text style={kitStyles.muted}>{agy ? 'No Antigravity, o limite de MCP não se aplica.' : 'Limite quais servidores MCP do Claude Code este bot pode usar.'}</Text>
+      <Text style={ops.muted}>{agy ? 'No Antigravity, o limite de MCP não se aplica.' : 'Limite quais servidores MCP do Claude Code este bot pode usar.'}</Text>
       {limited ? (
         <View style={kitStyles.wrap}>
-          {!mcpNames.length ? <Text style={kitStyles.muted}>Nenhum servidor MCP do Claude Code instalado.</Text> : null}
+          {!mcpNames.length ? <Text style={ops.muted}>Nenhum servidor MCP do Claude Code instalado.</Text> : null}
           {mcpNames.map((n) => <Chip key={n} label={n} on={f.mcp.includes(n)} onPress={() => toggleMcp(n)} />)}
         </View>
       ) : null}
@@ -187,6 +214,8 @@ export function BotFormSheet({ initial, defaultBot, providers, mcpNames, onClose
 }
 
 export function MemorySheet({ bot, onClose }: { bot: any; onClose: () => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const mem = useLoad(() => botsApi.memory(bot.id), [bot.id]);
   const [text, setText] = useState<string | null>(null);
@@ -197,9 +226,9 @@ export function MemorySheet({ bot, onClose }: { bot: any; onClose: () => void })
   return (
     <Sheet visible full title={`Memória de ${bot.name}`} onClose={onClose}>
       <ErrorLine error={mem.error} onRetry={() => mem.reload()} />
-      <Text style={kitStyles.muted}>Notas que só este bot usa, uma por linha. O próprio bot também atualiza este arquivo:{mem.data?.file ? ' ' + mem.data.file : ''}</Text>
-      <TextInput style={[kitStyles.input, { minHeight: 260, textAlignVertical: 'top', fontFamily: 'monospace', fontSize: 13 }]} multiline value={value} onChangeText={setText} placeholder="- O usuário prefere relatórios curtos" placeholderTextColor={theme.muted} />
-      <Text style={kitStyles.muted}>{bytes} bytes (ideal até ~4 KB)</Text>
+      <Text style={ops.muted}>Notas que só este bot usa, uma por linha. O próprio bot também atualiza este arquivo:{mem.data?.file ? ' ' + mem.data.file : ''}</Text>
+      <TextInput style={[ops.input, { minHeight: 260, textAlignVertical: 'top', fontFamily: mono, fontSize: 13 }]} multiline value={value} onChangeText={setText} placeholder="- O usuário prefere relatórios curtos" placeholderTextColor={t.muted} />
+      <Text style={ops.muted}>{bytes} bytes (ideal até ~4 KB)</Text>
       <View style={[kitStyles.row, { justifyContent: 'flex-end' }]}>
         <SmallBtn label="Cancelar" onPress={onClose} />
         <SmallBtn variant="primary" label="Salvar" busy={busy === 'save'} disabled={mem.loading} onPress={save} />
@@ -210,24 +239,31 @@ export function MemorySheet({ bot, onClose }: { bot: any; onClose: () => void })
 
 const VIA: Record<string, string> = { panel: 'painel', agent: 'pelo próprio bot', restore: 'restauração' };
 export function HistorySheet({ bot, onClose, onRestored }: { bot: any; onClose: () => void; onRestored: () => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const [busy, run] = useAction(toast);
   const list: any[] = (bot.history || []).slice().reverse();
   return (
     <Sheet visible full title={`Histórico de ${bot.name}`} onClose={onClose}>
-      {!list.length ? <Text style={kitStyles.muted}>Sem versões anteriores.</Text> : null}
+      {!list.length ? <Text style={ops.muted}>Sem versões anteriores.</Text> : null}
       {list.map((h) => (
-        <View key={h.at} style={s.box}>
-          <View style={kitStyles.row}><Text style={{ color: theme.text, fontWeight: '800', flex: 1 }}>{dateTime(h.at)}</Text><Badge>{VIA[h.via || 'panel'] || h.via}</Badge></View>
-          <Text style={kitStyles.pre} numberOfLines={8}>{h.instructions || '(vazio)'}</Text>
+        <Card key={h.at}>
+          <View style={kitStyles.row}>
+            <Text style={{ color: t.text, fontWeight: '700', flex: 1 }}>{dateTime(h.at)}</Text>
+            <Badge>{VIA[h.via || 'panel'] || h.via}</Badge>
+          </View>
+          <Text style={ops.pre} numberOfLines={8}>{h.instructions || '(vazio)'}</Text>
           <SmallBtn icon="refresh" label="Restaurar" busy={busy === h.at} onPress={async () => { const r = await run(h.at, () => botsApi.restore(bot.id, h.at), 'Instruções restauradas'); if (r) { onRestored(); onClose(); } }} />
-        </View>
+        </Card>
       ))}
     </Sheet>
   );
 }
 
 export function TemplatesSheet({ onClose, onCreated }: { onClose: () => void; onCreated: (b: any) => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const tpls = useLoad(() => botsApi.templates(), []);
   const [busy, run] = useAction(toast);
@@ -235,21 +271,24 @@ export function TemplatesSheet({ onClose, onCreated }: { onClose: () => void; on
   return (
     <Sheet visible full title="Templates de Bots" onClose={onClose}>
       <ErrorLine error={tpls.error} onRetry={() => tpls.reload()} />
-      <Text style={kitStyles.muted}>Comece com bots prontos inspirados no Grok Bot. Cada template cria o bot, sua skill e rotina (pausada até você ativar).</Text>
+      <Text style={ops.muted}>Comece com bots prontos inspirados no Grok Bot. Cada template cria o bot, sua skill e rotina (pausada até você ativar).</Text>
       {(tpls.data || []).map((tpl) => (
-        <View key={tpl.id} style={s.box}>
+        <Card key={tpl.id}>
           <View style={kitStyles.row}>
             <BotAvatar bot={tpl} size={40} />
-            <View style={{ flex: 1 }}><Text style={{ color: theme.text, fontWeight: '800' }}>{tpl.name}</Text><Text style={kitStyles.muted} numberOfLines={2}>{tpl.description}</Text></View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: t.text, fontWeight: '700', fontSize: 15.5 }}>{tpl.name}</Text>
+              <Text style={ops.muted} numberOfLines={2}>{tpl.description}</Text>
+            </View>
           </View>
-          {tpl.example ? <Text style={kitStyles.pre} numberOfLines={4}>{tpl.example}</Text> : null}
+          {tpl.example ? <Text style={ops.pre} numberOfLines={4}>{tpl.example}</Text> : null}
           <View style={kitStyles.wrap}>
             {tpl.skill ? <Badge>+ 1 skill</Badge> : null}
             {tpl.routine ? <Badge>+ 1 rotina pausada</Badge> : null}
             {tpl.approvalMode ? <Badge>{APPROVAL_LABEL[tpl.approvalMode] || tpl.approvalMode}</Badge> : null}
           </View>
           <SmallBtn block variant="primary" icon="add" label="Criar bot" busy={busy === tpl.id} onPress={() => use(tpl)} />
-        </View>
+        </Card>
       ))}
     </Sheet>
   );
@@ -268,6 +307,8 @@ const GROK_EXPORT_PROMPT = `Export your complete configuration as a single JSON 
 Reply with only the JSON block.`;
 
 export function ImportSheet({ onClose, onImported }: { onClose: () => void; onImported: (b: any) => void }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const [tab, setTab] = useState<'grok' | 'json'>('grok');
   const [text, setText] = useState('');
@@ -280,25 +321,29 @@ export function ImportSheet({ onClose, onImported }: { onClose: () => void; onIm
   const submit = async () => { const r = await run('imp', () => botsApi.importBot(text), 'Bot importado com sucesso!'); if (r) { onImported(r); onClose(); } };
   return (
     <Sheet visible full title="Importar bot" onClose={onClose}>
-      <View style={kitStyles.wrap}>
-        <Chip label="Do Grok Bot" on={tab === 'grok'} onPress={() => setTab('grok')} />
-        <Chip label="Receita JSON" on={tab === 'json'} onPress={() => setTab('json')} />
-      </View>
+      <SegmentedControl
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'grok', label: 'Do Grok Bot' },
+          { value: 'json', label: 'Receita JSON' },
+        ]}
+      />
       {tab === 'grok' ? (
-        <View style={s.box}>
+        <Card>
           <View style={kitStyles.row}>
-            <Text style={{ color: theme.text, fontWeight: '700', flex: 1, fontSize: 13 }}>1. Copie este prompt e envie para seu bot no Grok Bot:</Text>
-            <SmallBtn icon="copy-outline" label="Copiar prompt" onPress={async () => { await Clipboard.setStringAsync(GROK_EXPORT_PROMPT); toast('Copiado'); }} />
+            <Text style={{ color: t.text, fontWeight: '600', flex: 1, fontSize: 13.5 }}>1. Copie este prompt e envie para seu bot no Grok Bot:</Text>
+            <SmallBtn icon="copy-outline" sf="doc.on.doc" label="Copiar prompt" onPress={async () => { await Clipboard.setStringAsync(GROK_EXPORT_PROMPT); toast('Copiado'); }} />
           </View>
-          <Text style={kitStyles.pre} numberOfLines={9}>{GROK_EXPORT_PROMPT}</Text>
-        </View>
+          <Text style={ops.pre} numberOfLines={9}>{GROK_EXPORT_PROMPT}</Text>
+        </Card>
       ) : null}
       <View style={kitStyles.row}>
-        <SmallBtn icon="cloud-upload-outline" label="Escolher arquivo .json" onPress={pickFile} />
-        <Text style={[kitStyles.muted, { flex: 1 }]}>Cole a resposta JSON abaixo ou envie o arquivo exportado.</Text>
+        <SmallBtn icon="cloud-upload-outline" sf="icloud.and.arrow.up" label="Escolher arquivo .json" onPress={pickFile} />
+        <Text style={[ops.muted, { flex: 1 }]}>Cole a resposta JSON abaixo ou envie o arquivo exportado.</Text>
       </View>
       <Label>JSON</Label>
-      <TextInput style={[kitStyles.input, { minHeight: 180, textAlignVertical: 'top', fontFamily: 'monospace', fontSize: 12.5 }]} multiline autoCapitalize="none" autoCorrect={false} value={text} onChangeText={setText} placeholder='{"format":"grok-bot-export","name":"..."}' placeholderTextColor={theme.muted} />
+      <TextInput style={[ops.input, { minHeight: 180, textAlignVertical: 'top', fontFamily: mono, fontSize: 12.5 }]} multiline autoCapitalize="none" autoCorrect={false} value={text} onChangeText={setText} placeholder='{"format":"grok-bot-export","name":"..."}' placeholderTextColor={t.muted} />
       <View style={[kitStyles.row, { justifyContent: 'flex-end' }]}>
         <SmallBtn label="Cancelar" onPress={onClose} />
         <SmallBtn variant="primary" label="Importar bot" busy={busy === 'imp'} disabled={!text.trim()} onPress={submit} />
@@ -308,8 +353,6 @@ export function ImportSheet({ onClose, onImported }: { onClose: () => void; onIm
 }
 
 const s = StyleSheet.create({
-  box: { gap: 8, padding: 12, borderRadius: 14, backgroundColor: theme.cardAlt, borderWidth: 1, borderColor: theme.border },
   dot: { width: 32, height: 32, borderRadius: 16, borderWidth: 2, borderColor: 'transparent' },
-  dotOn: { borderColor: '#fff' },
   genSpin: { position: 'absolute', inset: 0, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
 });

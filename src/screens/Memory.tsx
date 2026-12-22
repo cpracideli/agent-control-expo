@@ -3,8 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { theme } from '@/constants/theme';
-import { Chip, ToastHost, kitStyles } from '@/components/ops/kit';
+import { useTheme } from '@/constants/theme';
+import { SegmentedControl } from '@/components/ui';
+import { ToastHost } from '@/components/ops/kit';
 import { useLoad } from '@/lib/ops/util';
 import { MemLink, memApi, parseMemLink } from '@/lib/memory/api';
 import AiMemory from '@/components/memory/AiMemory';
@@ -18,6 +19,7 @@ export default function MemoryScreen() {
 }
 
 function Inner() {
+  const t = useTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string; tab?: string; file?: string; project?: string; path?: string }>();
   const [tab, setTab] = useState<Tab>(() => parseMemLink(params)?.tab || 'ai');
@@ -38,21 +40,41 @@ function Inner() {
   const onGesture = useCallback((on: boolean) => setLockScroll(on), []);
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <View style={[kitStyles.wrap, { paddingHorizontal: 14, paddingTop: 12 }]}>
-        <Chip icon="sparkles-outline" label="ai-memory" on={tab === 'ai'} onPress={() => setTab('ai')} />
-        <Chip icon="document-text-outline" label="Memória interna" on={tab === 'local'} onPress={() => setTab('local')} />
-        <Chip icon="git-network-outline" label="Grafo" on={tab === 'graph'} onPress={() => setTab('graph')} />
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 }}>
+        <SegmentedControl
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'ai', label: 'ai-memory' },
+            { value: 'local', label: 'Interna' },
+            { value: 'graph', label: 'Grafo' },
+          ]}
+        />
       </View>
       {tab === 'ai' ? (
         <AiMemory link={tabLink} onLinkDone={clearLink} />
       ) : tab === 'local' ? (
         <LocalMemory data={local} link={tabLink} onLinkDone={clearLink} />
       ) : (
-        <ScrollView style={{ flex: 1 }} scrollEnabled={!lockScroll} contentContainerStyle={{ padding: 14, paddingBottom: 60 }}
-          refreshControl={<RefreshControl refreshing={local.refreshing} onRefresh={() => local.refresh()} tintColor={theme.accent} />}>
-          <MemoryGraph data={local} onGesture={onGesture}
-            onOpen={(file) => { setTab('local'); setLink({ tab: 'local', file }); }} />
+        <ScrollView
+          style={{ flex: 1 }}
+          scrollEnabled={!lockScroll}
+          contentContainerStyle={{ padding: 16, paddingBottom: 60 }}
+          refreshControl={
+            <RefreshControl
+              refreshing={local.refreshing}
+              onRefresh={() => local.refresh()}
+              tintColor={t.accent}
+              colors={[t.accent]}
+            />
+          }
+        >
+          <MemoryGraph
+            data={local}
+            onGesture={onGesture}
+            onOpen={(file) => { setTab('local'); setLink({ tab: 'local', file }); }}
+          />
         </ScrollView>
       )}
     </View>

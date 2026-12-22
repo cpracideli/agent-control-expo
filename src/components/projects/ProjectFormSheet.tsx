@@ -1,24 +1,26 @@
 // Criar/editar projeto: identidade, instruções, repo GitHub / pasta existente / pasta nova, padrões e variáveis (.env).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
-import { theme } from '@/constants/theme';
+import { useTheme } from '@/constants/theme';
+import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
+import { Card, SegmentedControl } from '@/components/ui';
 import { projectsApi } from '@/lib/projects/api';
 import { PROJECT_COLORS, PROJECT_EMOJIS, parseDotEnvText, projectBranch, projectRepoFullName, projectWorkdirDisplay, slugifyProject } from '@/lib/projects/projects';
-import { Badge, Chip, ErrorLine, Label, Sheet, SmallBtn, haptic, kitStyles, useToast } from '@/components/ops/kit';
+import { Badge, Chip, ErrorLine, Label, Sheet, SmallBtn, haptic, kitStyles, mono, useOpsStyles, useToast } from '@/components/ops/kit';
 import { ProjectTile } from './parts';
 
 type Saved = { key: string; hint?: string; replacing: boolean; newValue: string; show: boolean; deleted: boolean };
 type NewEnv = { id: number; key: string; value: string; show: boolean };
-const MODE_LABEL: Record<string, string> = { github: 'Repositório GitHub', existing: 'Pasta existente', local: 'Nova pasta local' };
-const ph = theme.muted;
 
 export default function ProjectFormSheet({ initial, initialSection, bots, providers, onClose, onSaved }: {
   initial: any; initialSection?: string; bots?: any[] | null; providers?: any; onClose: () => void; onSaved?: (r: any) => void;
 }) {
+  const t = useTheme();
+  const ops = useOpsStyles();
   const toast = useToast();
   const editing = Boolean(initial?.id);
+  const monoStyle = { color: t.text, fontFamily: mono, fontSize: 12.5 } as const;
 
   const [f, setF] = useState(() => ({
     name: initial?.name || '', slug: initial?.id || '', description: initial?.description || '', emoji: initial?.emoji || '📁',
@@ -92,8 +94,15 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
   const provs: any[] = providers?.providers || [];
   const selProv = provs.find((p) => p.id === f.defaultProvider) || null;
 
-  const pickRepo = (r: any) => setF((c) => ({ ...c, repo: r.fullName, repoUrl: '', branch: r.defaultBranch || c.branch || 'main', name: c.name.trim() ? c.name : r.name, slug: slugTouched ? c.slug : slugifyProject(r.name) }));
-  const pickDir = (d: any) => { if (d.linkedProjectId) return; setF((c) => ({ ...c, workdir: d.rel || d.name, name: c.name.trim() ? c.name : d.name, slug: slugTouched ? c.slug : slugifyProject(d.name) })); };
+  const pickRepo = (r: any) => {
+    glassHaptic.selection();
+    setF((c) => ({ ...c, repo: r.fullName, repoUrl: '', branch: r.defaultBranch || c.branch || 'main', name: c.name.trim() ? c.name : r.name, slug: slugTouched ? c.slug : slugifyProject(r.name) }));
+  };
+  const pickDir = (d: any) => {
+    if (d.linkedProjectId) return;
+    glassHaptic.selection();
+    setF((c) => ({ ...c, workdir: d.rel || d.name, name: c.name.trim() ? c.name : d.name, slug: slugTouched ? c.slug : slugifyProject(d.name) }));
+  };
 
   const applyImport = () => {
     const { entries, invalid } = parseDotEnvText(importText);
@@ -174,126 +183,165 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
     <Sheet visible title={editing ? `Editar ${initial.name}` : 'Novo projeto'} onClose={onClose} full>
       <ErrorLine error={formErr || undefined} />
       <Label>Nome</Label>
-      <TextInput style={kitStyles.input} value={f.name} onChangeText={set('name')} maxLength={60} placeholder="Ex.: Celeste Care" placeholderTextColor={ph} autoFocus={!editing} />
+      <TextInput style={ops.input} value={f.name} onChangeText={set('name')} maxLength={60} placeholder="Ex.: Celeste Care" placeholderTextColor={t.muted} autoFocus={!editing} />
       <Label>Descrição</Label>
-      <TextInput style={kitStyles.input} value={f.description} onChangeText={set('description')} maxLength={200} placeholder="App de acompanhamento pediátrico" placeholderTextColor={ph} />
+      <TextInput style={ops.input} value={f.description} onChangeText={set('description')} maxLength={200} placeholder="App de acompanhamento pediátrico" placeholderTextColor={t.muted} />
       <Label>Ícone</Label>
       <View style={kitStyles.row}>
         <ProjectTile project={{ emoji: f.emoji, color: f.color }} size={34} />
-        <TextInput style={[kitStyles.input, { width: 70, textAlign: 'center' }]} value={f.emoji} onChangeText={set('emoji')} maxLength={8} />
+        <TextInput style={[ops.input, { width: 70, textAlign: 'center' }]} value={f.emoji} onChangeText={set('emoji')} maxLength={8} />
       </View>
       <View style={kitStyles.wrap}>{PROJECT_EMOJIS.map((x) => <Chip key={x} label={x} on={f.emoji === x} onPress={() => set('emoji')(x)} />)}</View>
       <Label>Cor</Label>
       <View style={kitStyles.wrap}>
-        {PROJECT_COLORS.map((c) => <Pressable key={c} onPress={() => set('color')(c)} accessibilityLabel={c} style={[s.dot, { backgroundColor: c }, f.color === c && { borderColor: theme.text, borderWidth: 3 }]} />)}
+        {PROJECT_COLORS.map((c) => (
+          <Pressable
+            key={c}
+            onPress={() => { glassHaptic.selection(); set('color')(c); }}
+            accessibilityLabel={c}
+            style={[s.dot, { backgroundColor: c }, f.color === c && { borderColor: t.text, borderWidth: 3 }]}
+          />
+        ))}
       </View>
       <Label>Instruções do projeto</Label>
-      <TextInput style={[kitStyles.input, { minHeight: 90, textAlignVertical: 'top' }]} multiline value={f.instructions} onChangeText={set('instructions')} placeholder="Ex.: Sempre rode npm test antes de concluir. Banco local é Postgres 17." placeholderTextColor={ph} />
-      <Text style={kitStyles.muted}>Aplicadas automaticamente em todas as conversas deste projeto.</Text>
+      <TextInput style={[ops.input, { minHeight: 90, textAlignVertical: 'top' }]} multiline value={f.instructions} onChangeText={set('instructions')} placeholder="Ex.: Sempre rode npm test antes de concluir. Banco local é Postgres 17." placeholderTextColor={t.muted} />
+      <Text style={ops.muted}>Aplicadas automaticamente em todas as conversas deste projeto.</Text>
 
-      <View style={s.box}>
-        <View style={kitStyles.row}><Ionicons name="git-branch-outline" size={16} color={theme.accent} /><Text style={s.boxTitle}>Repositório GitHub & Workspace</Text></View>
+      <Card style={{ gap: 10 }}>
+        <View style={kitStyles.row}>
+          <NativeIcon sf="arrow.triangle.branch" fallback="git-branch-outline" size={16} color={t.accent} weight="semibold" />
+          <Text style={[s.boxTitle, { color: t.text }]}>Repositório GitHub & Workspace</Text>
+        </View>
         {editing ? (
           <View style={{ gap: 4 }}>
-            <Text style={kitStyles.muted}>Pasta local</Text><Text selectable style={s.mono}>{projectWorkdirDisplay(initial)}</Text>
-            {projectRepoFullName(initial) ? <><Text style={kitStyles.muted}>Repositório</Text><Text selectable style={s.mono}>{projectRepoFullName(initial)}{projectBranch(initial) ? ` (${projectBranch(initial)})` : ''}</Text></> : null}
-            <Text style={kitStyles.muted}>A pasta local e o identificador são fixos após a criação.</Text>
+            <Text style={ops.muted}>Pasta local</Text>
+            <Text selectable style={monoStyle}>{projectWorkdirDisplay(initial)}</Text>
+            {projectRepoFullName(initial) ? (
+              <>
+                <Text style={ops.muted}>Repositório</Text>
+                <Text selectable style={monoStyle}>{projectRepoFullName(initial)}{projectBranch(initial) ? ` (${projectBranch(initial)})` : ''}</Text>
+              </>
+            ) : null}
+            <Text style={ops.muted}>A pasta local e o identificador são fixos após a criação.</Text>
           </View>
         ) : (
           <>
-            <View style={kitStyles.wrap}>{(['github', 'existing', 'local'] as const).map((m) => <Chip key={m} label={MODE_LABEL[m]} on={f.mode === m} onPress={() => set('mode')(m)} />)}</View>
+            <SegmentedControl
+              value={f.mode as 'github' | 'existing' | 'local'}
+              onChange={(m) => set('mode')(m)}
+              options={[
+                { value: 'github', label: 'GitHub' },
+                { value: 'existing', label: 'Existente' },
+                { value: 'local', label: 'Nova pasta' },
+              ]}
+            />
             {f.mode === 'github' ? (
               <View style={{ gap: 8 }}>
-                {gh.data?.authenticated === false ? <Text style={{ color: theme.warn, fontSize: 12.5 }}>⚠ {gh.data.error || 'GitHub CLI (gh) não autenticado — você ainda pode informar uma URL pública ou criar pasta local.'}</Text> : null}
+                {gh.data?.authenticated === false ? (
+                  <View style={kitStyles.row}>
+                    <NativeIcon sf="exclamationmark.triangle.fill" fallback="warning-outline" size={15} color={t.warn} />
+                    <Text style={{ color: t.warn, fontSize: 12.5, flex: 1 }}>
+                      {gh.data.error || 'GitHub CLI (gh) não autenticado — você ainda pode informar uma URL pública ou criar pasta local.'}
+                    </Text>
+                  </View>
+                ) : null}
                 <ErrorLine error={gh.error || undefined} onRetry={() => loadGh(true)} />
                 {!manualRepo ? (
                   <>
                     <View style={kitStyles.row}>
-                      <TextInput style={[kitStyles.input, { flex: 1 }]} value={repoQuery} onChangeText={setRepoQuery} placeholder="Filtrar repositórios do GitHub…" placeholderTextColor={ph} autoCapitalize="none" />
+                      <TextInput style={[ops.input, { flex: 1 }]} value={repoQuery} onChangeText={setRepoQuery} placeholder="Filtrar repositórios do GitHub…" placeholderTextColor={t.muted} autoCapitalize="none" />
                       <SmallBtn icon="refresh" busy={gh.loading} onPress={() => loadGh(true)} />
                     </View>
-                    <View style={s.list}>
-                      {gh.loading && !gh.data ? <ActivityIndicator color={theme.accent} style={{ margin: 14 }} /> : null}
-                      {!gh.loading && !ghRepos.length ? <Text style={[kitStyles.muted, { padding: 14, textAlign: 'center' }]}>Nenhum repositório encontrado.</Text> : null}
+                    <View style={[s.list, { backgroundColor: t.sunken }]}>
+                      {gh.loading && !gh.data ? <ActivityIndicator color={t.accent} style={{ margin: 14 }} /> : null}
+                      {!gh.loading && !ghRepos.length ? <Text style={[ops.muted, { padding: 14, textAlign: 'center' }]}>Nenhum repositório encontrado.</Text> : null}
                       <ScrollView nestedScrollEnabled style={{ maxHeight: 240 }}>
                         {ghRepos.map((r) => (
-                          <Pressable key={r.fullName} onPress={() => pickRepo(r)} style={[s.item, f.repo === r.fullName && { backgroundColor: theme.accent + '22' }]}>
+                          <Pressable key={r.fullName} onPress={() => pickRepo(r)} style={[s.item, f.repo === r.fullName && { backgroundColor: t.accent + '22' }]}>
                             <View style={{ flex: 1, gap: 2 }}>
                               <View style={kitStyles.wrap}>
-                                <Text style={s.mono} numberOfLines={1}>{r.fullName}</Text>
+                                <Text style={monoStyle} numberOfLines={1}>{r.fullName}</Text>
                                 {r.private ? <Badge>privado</Badge> : null}
-                                {r.language ? <Text style={kitStyles.muted}>{r.language}</Text> : null}
+                                {r.language ? <Text style={ops.muted}>{r.language}</Text> : null}
                                 {r.linkedProjectId ? <Badge kind="ok">já vinculado</Badge> : null}
                               </View>
-                              {r.description ? <Text style={kitStyles.muted} numberOfLines={1}>{r.description}</Text> : null}
+                              {r.description ? <Text style={ops.muted} numberOfLines={1}>{r.description}</Text> : null}
                             </View>
-                            {f.repo === r.fullName ? <Ionicons name="checkmark" size={18} color={theme.accent} /> : null}
+                            {f.repo === r.fullName ? <NativeIcon sf="checkmark" fallback="checkmark" size={16} color={t.accent} weight="bold" /> : null}
                           </Pressable>
                         ))}
                       </ScrollView>
                     </View>
-                    <Pressable onPress={() => setManualRepo(true)}><Text style={{ color: theme.accent, fontSize: 13 }}>Ou informar URL manualmente</Text></Pressable>
+                    <Pressable onPress={() => setManualRepo(true)}><Text style={{ color: t.accent, fontSize: 13.5, fontWeight: '500' }}>Ou informar URL manualmente</Text></Pressable>
                   </>
                 ) : (
                   <>
                     <Label>URL ou owner/repo no GitHub</Label>
-                    <TextInput style={[kitStyles.input, s.mono]} value={f.repoUrl} onChangeText={set('repoUrl')} autoCapitalize="none" autoCorrect={false} placeholder="https://github.com/usuario/repositorio" placeholderTextColor={ph} />
-                    {gh.data?.authenticated !== false ? <Pressable onPress={() => setManualRepo(false)}><Text style={{ color: theme.accent, fontSize: 13 }}>Voltar para lista do GitHub</Text></Pressable> : null}
+                    <TextInput style={[ops.input, monoStyle]} value={f.repoUrl} onChangeText={set('repoUrl')} autoCapitalize="none" autoCorrect={false} placeholder="https://github.com/usuario/repositorio" placeholderTextColor={t.muted} />
+                    {gh.data?.authenticated !== false ? <Pressable onPress={() => setManualRepo(false)}><Text style={{ color: t.accent, fontSize: 13.5, fontWeight: '500' }}>Voltar para lista do GitHub</Text></Pressable> : null}
                   </>
                 )}
                 <Label>Branch</Label>
-                <TextInput style={[kitStyles.input, s.mono]} value={f.branch} onChangeText={set('branch')} autoCapitalize="none" placeholder="main" placeholderTextColor={ph} />
+                <TextInput style={[ops.input, monoStyle]} value={f.branch} onChangeText={set('branch')} autoCapitalize="none" placeholder="main" placeholderTextColor={t.muted} />
                 <Label>Identificador (pasta)</Label>
-                <TextInput style={[kitStyles.input, s.mono]} value={slugTouched ? f.slug : effectiveSlug} onChangeText={(v) => { setSlugTouched(true); set('slug')(v); }} autoCapitalize="none" placeholder="meu-projeto" placeholderTextColor={ph} />
-                <Text style={kitStyles.muted}>Pasta destino: /home/node/workspace/projects/{effectiveSlug || 'meu-projeto'}</Text>
+                <TextInput style={[ops.input, monoStyle]} value={slugTouched ? f.slug : effectiveSlug} onChangeText={(v) => { setSlugTouched(true); set('slug')(v); }} autoCapitalize="none" placeholder="meu-projeto" placeholderTextColor={t.muted} />
+                <Text style={ops.muted}>Pasta destino: /home/node/workspace/projects/{effectiveSlug || 'meu-projeto'}</Text>
               </View>
             ) : null}
             {f.mode === 'existing' ? (
               <View style={{ gap: 8 }}>
                 <ErrorLine error={dirs.error || undefined} onRetry={loadDirs} />
                 <View style={kitStyles.row}>
-                  <TextInput style={[kitStyles.input, { flex: 1 }]} value={dirQuery} onChangeText={setDirQuery} placeholder="Filtrar…" placeholderTextColor={ph} autoCapitalize="none" />
+                  <TextInput style={[ops.input, { flex: 1 }]} value={dirQuery} onChangeText={setDirQuery} placeholder="Filtrar…" placeholderTextColor={t.muted} autoCapitalize="none" />
                   <SmallBtn icon="refresh" busy={dirs.loading} onPress={loadDirs} />
                 </View>
-                <View style={s.list}>
-                  {dirs.loading && !dirs.data ? <ActivityIndicator color={theme.accent} style={{ margin: 14 }} /> : null}
-                  {!dirs.loading && !wsDirs.length ? <Text style={[kitStyles.muted, { padding: 14, textAlign: 'center' }]}>Nenhuma pasta disponível encontrada no workspace.</Text> : null}
+                <View style={[s.list, { backgroundColor: t.sunken }]}>
+                  {dirs.loading && !dirs.data ? <ActivityIndicator color={t.accent} style={{ margin: 14 }} /> : null}
+                  {!dirs.loading && !wsDirs.length ? <Text style={[ops.muted, { padding: 14, textAlign: 'center' }]}>Nenhuma pasta disponível encontrada no workspace.</Text> : null}
                   <ScrollView nestedScrollEnabled style={{ maxHeight: 240 }}>
                     {wsDirs.map((d) => {
                       const rel = d.rel || d.name;
                       const linked = Boolean(d.linkedProjectId);
                       const selected = f.workdir === rel;
                       return (
-                        <Pressable key={rel} disabled={linked} onPress={() => pickDir(d)} style={[s.item, selected && { backgroundColor: theme.accent + '22' }, linked && { opacity: 0.5 }]}>
-                          <Ionicons name="folder-outline" size={16} color={theme.muted} />
-                          <View style={[kitStyles.wrap, { flex: 1 }]}><Text style={s.mono} numberOfLines={1}>{rel}</Text>{d.isGit ? <Badge>git</Badge> : null}{linked ? <Badge kind="ok">já vinculado</Badge> : null}</View>
-                          {selected ? <Ionicons name="checkmark" size={18} color={theme.accent} /> : null}
+                        <Pressable key={rel} disabled={linked} onPress={() => pickDir(d)} style={[s.item, selected && { backgroundColor: t.accent + '22' }, linked && { opacity: 0.5 }]}>
+                          <NativeIcon sf="folder" fallback="folder-outline" size={16} color={t.muted} />
+                          <View style={[kitStyles.wrap, { flex: 1 }]}>
+                            <Text style={monoStyle} numberOfLines={1}>{rel}</Text>
+                            {d.isGit ? <Badge>git</Badge> : null}
+                            {linked ? <Badge kind="ok">já vinculado</Badge> : null}
+                          </View>
+                          {selected ? <NativeIcon sf="checkmark" fallback="checkmark" size={16} color={t.accent} weight="bold" /> : null}
                         </Pressable>
                       );
                     })}
                   </ScrollView>
                 </View>
                 <Label>Pasta no workspace</Label>
-                <TextInput style={[kitStyles.input, s.mono]} value={f.workdir} onChangeText={set('workdir')} autoCapitalize="none" placeholder="Ex.: agent-control-panel" placeholderTextColor={ph} />
-                <Text style={kitStyles.muted}>Caminho relativo a /home/node/workspace.</Text>
+                <TextInput style={[ops.input, monoStyle]} value={f.workdir} onChangeText={set('workdir')} autoCapitalize="none" placeholder="Ex.: agent-control-panel" placeholderTextColor={t.muted} />
+                <Text style={ops.muted}>Caminho relativo a /home/node/workspace.</Text>
               </View>
             ) : null}
             {f.mode === 'local' ? (
               <View style={{ gap: 8 }}>
                 <Label>Identificador (pasta)</Label>
-                <TextInput style={[kitStyles.input, s.mono]} value={slugTouched ? f.slug : effectiveSlug} onChangeText={(v) => { setSlugTouched(true); set('slug')(v); }} autoCapitalize="none" placeholder="meu-projeto" placeholderTextColor={ph} />
-                <Text style={kitStyles.muted}>Pasta destino: /home/node/workspace/projects/{effectiveSlug || 'meu-projeto'}</Text>
-                <View style={kitStyles.row}><Switch value={Boolean(f.initGit)} onValueChange={(v) => setF((c) => ({ ...c, initGit: v }))} /><Text style={{ color: theme.text, flex: 1 }}>Inicializar repositório Git (git init)</Text></View>
+                <TextInput style={[ops.input, monoStyle]} value={slugTouched ? f.slug : effectiveSlug} onChangeText={(v) => { setSlugTouched(true); set('slug')(v); }} autoCapitalize="none" placeholder="meu-projeto" placeholderTextColor={t.muted} />
+                <Text style={ops.muted}>Pasta destino: /home/node/workspace/projects/{effectiveSlug || 'meu-projeto'}</Text>
+                <View style={kitStyles.row}>
+                  <Switch value={Boolean(f.initGit)} onValueChange={(v) => setF((c) => ({ ...c, initGit: v }))} />
+                  <Text style={{ color: t.text, flex: 1 }}>Inicializar repositório Git (git init)</Text>
+                </View>
               </View>
             ) : null}
           </>
         )}
-      </View>
+      </Card>
 
-      <View style={s.box}>
-        <Pressable style={kitStyles.row} onPress={() => setShowDefaults((v) => !v)}>
-          <Ionicons name="settings-outline" size={15} color={theme.accent} /><Text style={[s.boxTitle, { flex: 1 }]}>Padrões de execução (opcional)</Text>
-          <Ionicons name={showDefaults ? 'chevron-up' : 'chevron-down'} size={16} color={theme.muted} />
+      <Card style={{ gap: 10 }}>
+        <Pressable style={kitStyles.row} onPress={() => { glassHaptic.selection(); setShowDefaults((v) => !v); }}>
+          <NativeIcon sf="gearshape" fallback="settings-outline" size={16} color={t.accent} weight="semibold" />
+          <Text style={[s.boxTitle, { color: t.text, flex: 1 }]}>Padrões de execução (opcional)</Text>
+          <NativeIcon sf={showDefaults ? 'chevron.up' : 'chevron.down'} fallback={showDefaults ? 'chevron-up' : 'chevron-down'} size={15} color={t.muted} weight="semibold" />
         </Pressable>
         {showDefaults ? (
           <View style={{ gap: 8 }}>
@@ -318,17 +366,19 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
             ) : null}
           </View>
         ) : null}
-      </View>
+      </Card>
 
-      <View style={s.box}>
+      <Card style={{ gap: 10 }}>
         <View style={kitStyles.row}>
-          <Ionicons name="lock-closed-outline" size={15} color={theme.accent} /><Text style={[s.boxTitle, { flex: 1 }]}>Variáveis de ambiente</Text><Badge kind="ok">AES-256-GCM</Badge>
-          <SmallBtn icon="cloud-upload-outline" label="Importar .env" onPress={() => setImportOpen((o) => !o)} />
+          <NativeIcon sf="lock.fill" fallback="lock-closed-outline" size={15} color={t.accent} weight="semibold" />
+          <Text style={[s.boxTitle, { color: t.text, flex: 1 }]}>Variáveis de ambiente</Text>
+          <Badge kind="ok">AES-256-GCM</Badge>
+          <SmallBtn icon="cloud-upload-outline" sf="icloud.and.arrow.up" label="Importar .env" onPress={() => setImportOpen((o) => !o)} />
         </View>
         {importOpen ? (
           <View style={{ gap: 8 }}>
-            <SmallBtn icon="document-outline" label="Escolher arquivo .env" onPress={pickEnvFile} />
-            <TextInput style={[kitStyles.input, s.mono, { minHeight: 90, textAlignVertical: 'top' }]} multiline value={importText} onChangeText={setImportText} autoCapitalize="none" autoCorrect={false} placeholder={'DATABASE_URL=postgres://...\nAPI_KEY=sk-...'} placeholderTextColor={ph} />
+            <SmallBtn icon="document-outline" sf="doc" label="Escolher arquivo .env" onPress={pickEnvFile} />
+            <TextInput style={[ops.input, monoStyle, { minHeight: 90, textAlignVertical: 'top' }]} multiline value={importText} onChangeText={setImportText} autoCapitalize="none" autoCorrect={false} placeholder={'DATABASE_URL=postgres://...\nAPI_KEY=sk-...'} placeholderTextColor={t.muted} />
             <View style={[kitStyles.row, { justifyContent: 'flex-end' }]}>
               <SmallBtn label="Cancelar" onPress={() => { setImportOpen(false); setImportText(''); }} />
               <SmallBtn variant="primary" label="Aplicar" disabled={!importText.trim()} onPress={applyImport} />
@@ -336,20 +386,20 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
           </View>
         ) : null}
         <ErrorLine error={envLoadErr || undefined} />
-        {envLoading ? <ActivityIndicator color={theme.accent} /> : null}
-        {!envLoading && !savedEnvs.length && !newEnvs.length ? <Text style={kitStyles.muted}>Nenhuma variável configurada.</Text> : null}
+        {envLoading ? <ActivityIndicator color={t.accent} /> : null}
+        {!envLoading && !savedEnvs.length && !newEnvs.length ? <Text style={ops.muted}>Nenhuma variável configurada.</Text> : null}
         {savedEnvs.map((it) => (
-          <View key={it.key} style={[s.envRow, it.deleted && { opacity: 0.55 }]}>
-            <Text style={[s.mono, { fontWeight: '800' }]}>{it.key}</Text>
-            {it.deleted ? <Text style={kitStyles.muted}>Será removida ao salvar</Text>
-              : it.replacing ? <TextInput style={[kitStyles.input, s.mono]} secureTextEntry={!it.show} value={it.newValue} onChangeText={(v) => patchSaved(it.key, { newValue: v })} autoCapitalize="none" autoCorrect={false} placeholder="Valor secreto…" placeholderTextColor={ph} />
-              : <Text style={[kitStyles.muted, s.mono]}>{it.hint || '•••••••• (salva)'}</Text>}
+          <View key={it.key} style={[s.envRow, { backgroundColor: t.sunken }, it.deleted && { opacity: 0.55 }]}>
+            <Text style={[monoStyle, { fontWeight: '700' }]}>{it.key}</Text>
+            {it.deleted ? <Text style={ops.muted}>Será removida ao salvar</Text>
+              : it.replacing ? <TextInput style={[ops.input, monoStyle, { backgroundColor: t.card }]} secureTextEntry={!it.show} value={it.newValue} onChangeText={(v) => patchSaved(it.key, { newValue: v })} autoCapitalize="none" autoCorrect={false} placeholder="Valor secreto…" placeholderTextColor={t.muted} />
+              : <Text style={[ops.muted, { fontFamily: mono, fontSize: 12 }]}>{it.hint || '•••••••• (salva)'}</Text>}
             <View style={kitStyles.wrap}>
-              {it.deleted ? <SmallBtn icon="arrow-undo" label="Desfazer" onPress={() => patchSaved(it.key, { deleted: false })} /> : (
+              {it.deleted ? <SmallBtn icon="arrow-undo" sf="arrow.uturn.backward" label="Desfazer" onPress={() => patchSaved(it.key, { deleted: false })} /> : (
                 <>
                   {it.replacing ? (
                     <>
-                      <SmallBtn icon={it.show ? 'eye-off-outline' : 'eye-outline'} onPress={() => patchSaved(it.key, { show: !it.show })} />
+                      <SmallBtn icon={it.show ? 'eye-off-outline' : 'eye-outline'} sf={it.show ? 'eye.slash' : 'eye'} onPress={() => patchSaved(it.key, { show: !it.show })} />
                       <SmallBtn icon="close" label="Cancelar" onPress={() => patchSaved(it.key, { replacing: false, newValue: '', show: false })} />
                     </>
                   ) : <SmallBtn icon="create-outline" label="Substituir valor" onPress={() => patchSaved(it.key, { replacing: true })} />}
@@ -360,17 +410,17 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
           </View>
         ))}
         {newEnvs.map((row) => (
-          <View key={row.id} style={s.envRow}>
-            <TextInput style={[kitStyles.input, s.mono]} value={row.key} onChangeText={(v) => patchNew(row.id, { key: v.toUpperCase().replace(/[^A-Z0-9_]/g, '') })} autoCapitalize="characters" autoCorrect={false} placeholder="CHAVE_EXEMPLO" placeholderTextColor={ph} />
-            <TextInput style={[kitStyles.input, s.mono]} secureTextEntry={!row.show} value={row.value} onChangeText={(v) => patchNew(row.id, { value: v })} autoCapitalize="none" autoCorrect={false} placeholder="Valor secreto…" placeholderTextColor={ph} />
+          <View key={row.id} style={[s.envRow, { backgroundColor: t.sunken }]}>
+            <TextInput style={[ops.input, monoStyle, { backgroundColor: t.card }]} value={row.key} onChangeText={(v) => patchNew(row.id, { key: v.toUpperCase().replace(/[^A-Z0-9_]/g, '') })} autoCapitalize="characters" autoCorrect={false} placeholder="CHAVE_EXEMPLO" placeholderTextColor={t.muted} />
+            <TextInput style={[ops.input, monoStyle, { backgroundColor: t.card }]} secureTextEntry={!row.show} value={row.value} onChangeText={(v) => patchNew(row.id, { value: v })} autoCapitalize="none" autoCorrect={false} placeholder="Valor secreto…" placeholderTextColor={t.muted} />
             <View style={kitStyles.wrap}>
-              <SmallBtn icon={row.show ? 'eye-off-outline' : 'eye-outline'} onPress={() => patchNew(row.id, { show: !row.show })} />
+              <SmallBtn icon={row.show ? 'eye-off-outline' : 'eye-outline'} sf={row.show ? 'eye.slash' : 'eye'} onPress={() => patchNew(row.id, { show: !row.show })} />
               <SmallBtn icon="trash-outline" variant="danger" onPress={() => setNewEnvs((cur) => cur.filter((x) => x.id !== row.id))} />
             </View>
           </View>
         ))}
         <SmallBtn icon="add" label="Adicionar variável" onPress={() => setNewEnvs((cur) => [...cur, { id: ++seq.current, key: '', value: '', show: false }])} />
-      </View>
+      </Card>
 
       <View style={[kitStyles.row, { justifyContent: 'flex-end' }]}>
         <SmallBtn label="Cancelar" onPress={onClose} />
@@ -382,10 +432,8 @@ export default function ProjectFormSheet({ initial, initialSection, bots, provid
 
 const s = StyleSheet.create({
   dot: { width: 30, height: 30, borderRadius: 15, borderWidth: 0 },
-  box: { gap: 10, padding: 12, borderRadius: 14, backgroundColor: theme.cardAlt, borderWidth: 1, borderColor: theme.border },
-  boxTitle: { color: theme.text, fontWeight: '800', fontSize: 13.5 },
-  mono: { color: theme.text, fontFamily: 'monospace', fontSize: 12.5 },
-  list: { borderRadius: 12, backgroundColor: theme.bg, overflow: 'hidden' },
+  boxTitle: { fontWeight: '700', fontSize: 14.5 },
+  list: { borderRadius: 14, overflow: 'hidden' },
   item: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10 },
-  envRow: { gap: 6, padding: 10, borderRadius: 12, backgroundColor: theme.bg },
+  envRow: { gap: 6, padding: 12, borderRadius: 14 },
 });

@@ -1,28 +1,33 @@
 // Peças compartilhadas do Fluxo ao vivo (porte dos helpers de pages/TraceFlow.jsx).
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { theme } from '@/constants/theme';
-import type { IconName, Kind } from '@/components/ops/kit';
+import type { SFSymbol } from 'sf-symbols-typescript';
+import { darkTheme, useTheme, type ThemeColors } from '@/constants/theme';
+import { NativeIcon, type IoniconsName } from '@/components/glass';
+import type { Kind } from '@/components/ops/kit';
 import { provName } from '@/lib/chat/prov';
 import { spanKindMeta } from '@/lib/command/traceTree';
 
 export type BotMap = Map<string, any>;
 
-const KIND_ICONS: Record<string, IconName> = {
-  run: 'hardware-chip-outline',
-  delegation: 'arrow-forward',
-  task: 'flash-outline',
-  council: 'people-outline',
-  council_opinion: 'people-outline',
-  council_synth: 'layers-outline',
-  failover: 'refresh',
-  tool: 'build-outline',
+const KIND_ICONS: Record<string, { sf: SFSymbol; fallback: IoniconsName }> = {
+  run: { sf: 'cpu', fallback: 'hardware-chip-outline' },
+  delegation: { sf: 'arrow.right', fallback: 'arrow-forward' },
+  task: { sf: 'bolt', fallback: 'flash-outline' },
+  council: { sf: 'person.3', fallback: 'people-outline' },
+  council_opinion: { sf: 'person.3', fallback: 'people-outline' },
+  council_synth: { sf: 'square.stack.3d.up', fallback: 'layers-outline' },
+  failover: { sf: 'arrow.clockwise', fallback: 'refresh' },
+  tool: { sf: 'wrench.and.screwdriver', fallback: 'build-outline' },
 };
 
 export function KindIcon({ kind, status, size = 14, color }: { kind?: string; status?: string; size?: number; color?: string }) {
-  if (status === 'error') return <Ionicons name="warning-outline" size={size} color={theme.danger} />;
-  return <Ionicons name={KIND_ICONS[kind || ''] || 'hardware-chip-outline'} size={size} color={color || theme.muted} />;
+  const t = useTheme();
+  if (status === 'error') {
+    return <NativeIcon sf="exclamationmark.triangle.fill" fallback="warning-outline" size={size} color={t.danger} />;
+  }
+  const ic = KIND_ICONS[kind || ''] || KIND_ICONS.run;
+  return <NativeIcon sf={ic.sf} fallback={ic.fallback} size={size} color={color || t.muted} />;
 }
 
 export function statusBadgeKind(status?: string): Kind {
@@ -32,7 +37,8 @@ export function statusBadgeKind(status?: string): Kind {
   return 'muted';
 }
 
-export const statusColor = (status?: string) => (status === 'running' ? theme.ok : status === 'error' ? theme.danger : status === 'stopped' ? theme.warn : theme.muted);
+export const statusColor = (status?: string, t: ThemeColors = darkTheme) =>
+  status === 'running' ? t.ok : status === 'error' ? t.danger : status === 'stopped' ? t.warn : t.muted;
 
 export function spanDisplayName(span: any, botMap: BotMap) {
   if (!span) return '';
@@ -50,9 +56,9 @@ export function spanBotColor(span: any, botMap: BotMap) {
   return '';
 }
 
-export function spanNodeColor(span: any, botMap: BotMap) {
-  if (span?.status === 'error') return theme.danger;
-  if (span?.kind === 'run') return spanBotColor(span, botMap) || theme.accent;
+export function spanNodeColor(span: any, botMap: BotMap, t: ThemeColors = darkTheme) {
+  if (span?.status === 'error') return t.danger;
+  if (span?.kind === 'run') return spanBotColor(span, botMap) || t.accent;
   return spanKindMeta(span?.kind).color;
 }
 
@@ -80,6 +86,7 @@ export function trunc(str: any, max: number) {
 
 // Bolinha de status; pulsa quando "running".
 export function StatusDot({ status, size = 8 }: { status?: string; size?: number }) {
+  const t = useTheme();
   const a = useRef(new Animated.Value(1)).current;
   const live = status === 'running';
   useEffect(() => {
@@ -91,20 +98,35 @@ export function StatusDot({ status, size = 8 }: { status?: string; size?: number
     loop.start();
     return () => loop.stop();
   }, [live, a]);
-  return <Animated.View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: statusColor(status), opacity: a }} />;
+  return <Animated.View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: statusColor(status, t), opacity: a }} />;
 }
 
 // Barra de duração (waterfall) — left/width em %.
 export function DurBar({ leftPct, widthPct, color, live, slow, minPx = 4, height = 6 }: { leftPct: number; widthPct: number; color: string; live?: boolean; slow?: boolean; minPx?: number; height?: number }) {
+  const t = useTheme();
   return (
-    <View style={[s.track, { height }]}>
-      {[25, 50, 75].map((g) => <View key={g} style={[s.grid, { left: `${g}%` }]} />)}
-      <View style={{ position: 'absolute', top: 0, bottom: 0, left: `${leftPct}%`, width: `${widthPct}%`, minWidth: minPx, borderRadius: height / 2, backgroundColor: slow ? theme.warn : color, opacity: live ? 0.95 : 0.8, borderWidth: live ? 1 : 0, borderColor: theme.ok }} />
+    <View style={[s.track, { height, backgroundColor: t.sunken }]}>
+      {[25, 50, 75].map((g) => <View key={g} style={[s.grid, { left: `${g}%`, backgroundColor: t.border }]} />)}
+      <View
+        style={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          left: `${leftPct}%`,
+          width: `${widthPct}%`,
+          minWidth: minPx,
+          borderRadius: height / 2,
+          backgroundColor: slow ? t.warn : color,
+          opacity: live ? 0.95 : 0.85,
+          borderWidth: live ? 1 : 0,
+          borderColor: t.ok,
+        }}
+      />
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  track: { position: 'relative', backgroundColor: theme.bg, borderRadius: 4, overflow: 'hidden' },
-  grid: { position: 'absolute', top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: theme.border },
+  track: { position: 'relative', borderRadius: 4, overflow: 'hidden' },
+  grid: { position: 'absolute', top: 0, bottom: 0, width: StyleSheet.hairlineWidth },
 });

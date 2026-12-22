@@ -2,13 +2,16 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { ActivityIndicator, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AuthProvider, useAuth } from '@/lib/auth';
-import { theme } from '@/constants/theme';
+import { ThemeProvider, useTheme } from '@/constants/theme';
 
 function Gate() {
   const { ready, authed } = useAuth();
+  const t = useTheme();
   const segments = useSegments();
   const router = useRouter();
+
   useEffect(() => {
     if (!ready) return;
     const seg0 = segments[0] as string | undefined;
@@ -16,10 +19,25 @@ function Gate() {
     const inAuthCallback = seg0 === 'auth';
     if (!authed && !inLogin && !inAuthCallback) router.replace('/login');
     else if (authed && (inLogin || inAuthCallback)) router.replace('/chat');
-  }, [ready, authed, segments]);
-  if (!ready) return <View style={{ flex: 1, backgroundColor: theme.bg, justifyContent: 'center' }}><ActivityIndicator color={theme.accent} /></View>;
+  }, [ready, authed, segments, router]);
+
+  if (!ready) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: t.bg,
+          justifyContent: 'center',
+          alignItems: 'center',
+        }}
+      >
+        <ActivityIndicator color={t.accent} />
+      </View>
+    );
+  }
+
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }}>
       <Stack.Screen name="login" />
       <Stack.Screen name="auth" />
       <Stack.Screen name="(app)" />
@@ -27,11 +45,24 @@ function Gate() {
   );
 }
 
+function ThemedRoot() {
+  const { isDark } = useTheme();
+  return (
+    <>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <Gate />
+    </>
+  );
+}
+
 export default function Root() {
   return (
-    <AuthProvider>
-      <StatusBar style="light" />
-      <Gate />
-    </AuthProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <ThemeProvider>
+        <AuthProvider>
+          <ThemedRoot />
+        </AuthProvider>
+      </ThemeProvider>
+    </GestureHandlerRootView>
   );
 }
