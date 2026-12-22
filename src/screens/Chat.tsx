@@ -31,7 +31,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '@/constants/theme';
-import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
+import { GlassGroup, GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { GlassPill } from '@/components/ui';
 import { ProvIcon } from '@/components/ProvIcon';
 import { useDock } from '@/lib/dock';
@@ -188,14 +188,26 @@ function ChatInner() {
   const listRef = useRef<FlatList<Message>>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [kbOpen, setKbOpen] = useState(false);
+  const [kbHeight, setKbHeight] = useState(0);
+  const [headerH, setHeaderH] = useState(0);
+  const [composerH, setComposerH] = useState(0);
 
   useEffect(() => {
+    const onShow = (e: any) => {
+      setKbOpen(true);
+      const h = Number(e?.endCoordinates?.height || 0);
+      if (h > 0) setKbHeight(h);
+    };
+    const onHide = () => {
+      setKbOpen(false);
+      setKbHeight(0);
+    };
     const showEv = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEv = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const s1 = Keyboard.addListener(showEv, () => setKbOpen(true));
-    const s2 = Keyboard.addListener(hideEv, () => setKbOpen(false));
-    const s3 = Platform.OS === 'ios' ? Keyboard.addListener('keyboardDidShow', () => setKbOpen(true)) : null;
-    const s4 = Platform.OS === 'ios' ? Keyboard.addListener('keyboardDidHide', () => setKbOpen(false)) : null;
+    const s1 = Keyboard.addListener(showEv, onShow);
+    const s2 = Keyboard.addListener(hideEv, onHide);
+    const s3 = Platform.OS === 'ios' ? Keyboard.addListener('keyboardDidShow', onShow) : null;
+    const s4 = Platform.OS === 'ios' ? Keyboard.addListener('keyboardDidHide', onHide) : null;
     return () => {
       s1.remove();
       s2.remove();
@@ -1061,42 +1073,34 @@ function ChatInner() {
 
   // ---------- render ----------
   const header = (
-    <GestureDetector gesture={headerPullGesture}>
-      <View collapsable={false}>
-        <GlassSurface
-          noBorder
-          fallbackBg={t.panel}
-          style={[
-            s.header,
-            {
-              paddingTop: insets.top + 6,
-              borderBottomColor: t.border,
-            },
-          ]}
-        >
-        <Pressable
-          onPress={() => {
-            glassHaptic.selection();
-            setShowList(true);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Histórico de conversas"
-          style={({ pressed }) => ({
-            opacity: pressed ? 0.78 : 1,
-            transform: [{ scale: pressed ? 0.94 : 1 }],
-          })}
-        >
-          <GlassSurface isInteractive style={s.circleBtn}>
-            <NativeIcon sf="line.3.horizontal" fallback="menu" size={19} color={t.text} weight="medium" />
-          </GlassSurface>
-          {unreadOthers ? (
-            <View style={[s.unreadDot, { backgroundColor: t.danger }]}>
-              <Text style={s.unreadText}>{unreadOthers > 9 ? '9+' : unreadOthers}</Text>
-            </View>
-          ) : null}
-        </Pressable>
+    <View
+      pointerEvents="box-none"
+      style={[s.header, { paddingTop: insets.top + 6 }]}
+    >
+      <Pressable
+        onPress={() => {
+          glassHaptic.selection();
+          setShowList(true);
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="Histórico de conversas"
+        style={({ pressed }) => ({
+          opacity: pressed ? 0.78 : 1,
+          transform: [{ scale: pressed ? 0.94 : 1 }],
+        })}
+      >
+        <GlassSurface isInteractive style={s.circleBtn}>
+          <NativeIcon sf="line.3.horizontal" fallback="menu" size={19} color={t.text} weight="medium" />
+        </GlassSurface>
+        {unreadOthers ? (
+          <View style={[s.unreadDot, { backgroundColor: t.danger }]}>
+            <Text style={s.unreadText}>{unreadOthers > 9 ? '9+' : unreadOthers}</Text>
+          </View>
+        ) : null}
+      </Pressable>
 
-        <Animated.View style={[s.pillWrap, pillPullStyle]}>
+      <GestureDetector gesture={headerPullGesture}>
+        <Animated.View collapsable={false} pointerEvents="box-none" style={[s.pillWrap, pillPullStyle]}>
           <Pressable
             style={({ pressed }) => [
               s.pillPressable,
@@ -1115,7 +1119,7 @@ function ChatInner() {
             accessibilityRole="button"
             accessibilityLabel="Selecionar bot e modelo"
           >
-            <GlassPill style={s.botPill}>
+            <GlassSurface isInteractive style={s.botPill}>
               <View
                 style={[
                   s.statusDot,
@@ -1132,45 +1136,44 @@ function ChatInner() {
                 </Text>
               </View>
               <NativeIcon sf="chevron.down" fallback="chevron-down" size={12} color={t.muted} weight="semibold" />
-            </GlassPill>
+            </GlassSurface>
           </Pressable>
         </Animated.View>
+      </GestureDetector>
 
-        <View style={s.headRight}>
-          <Pressable
-            onPress={() => newChat()}
-            accessibilityRole="button"
-            accessibilityLabel="Nova conversa"
-            style={({ pressed }) => ({
-              opacity: pressed ? 0.78 : 1,
-              transform: [{ scale: pressed ? 0.94 : 1 }],
-            })}
-          >
-            <GlassSurface isInteractive style={s.circleBtn}>
-              <NativeIcon sf="square.and.pencil" fallback="create-outline" size={18} color={t.text} weight="medium" />
-            </GlassSurface>
-          </Pressable>
+      <GlassGroup spacing={6} pointerEvents="box-none" style={s.headRight}>
+        <Pressable
+          onPress={() => newChat()}
+          accessibilityRole="button"
+          accessibilityLabel="Nova conversa"
+          style={({ pressed }) => ({
+            opacity: pressed ? 0.78 : 1,
+            transform: [{ scale: pressed ? 0.94 : 1 }],
+          })}
+        >
+          <GlassSurface isInteractive style={s.circleBtn}>
+            <NativeIcon sf="square.and.pencil" fallback="create-outline" size={18} color={t.text} weight="medium" />
+          </GlassSurface>
+        </Pressable>
 
-          <Pressable
-            onPress={() => {
-              glassHaptic.selection();
-              setShowMore(true);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Mais opções"
-            style={({ pressed }) => ({
-              opacity: pressed ? 0.78 : 1,
-              transform: [{ scale: pressed ? 0.94 : 1 }],
-            })}
-          >
-            <GlassSurface isInteractive style={s.circleBtn}>
-              <NativeIcon sf="ellipsis" fallback="ellipsis-horizontal" size={18} color={t.text} weight="semibold" />
-            </GlassSurface>
-          </Pressable>
-        </View>
-        </GlassSurface>
-      </View>
-    </GestureDetector>
+        <Pressable
+          onPress={() => {
+            glassHaptic.selection();
+            setShowMore(true);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Mais opções"
+          style={({ pressed }) => ({
+            opacity: pressed ? 0.78 : 1,
+            transform: [{ scale: pressed ? 0.94 : 1 }],
+          })}
+        >
+          <GlassSurface isInteractive style={s.circleBtn}>
+            <NativeIcon sf="ellipsis" fallback="ellipsis-horizontal" size={18} color={t.text} weight="semibold" />
+          </GlassSurface>
+        </Pressable>
+      </GlassGroup>
+    </View>
   );
 
   const listHeader = (
@@ -1219,8 +1222,11 @@ function ChatInner() {
     </View>
   );
 
+  const topInsetPad = Math.max(headerH, insets.top + 56);
+  const bottomInsetPad = Math.max(composerH, composerBottomPad + 64) + (kbOpen ? kbHeight : 0);
+
   const emptyState = (
-    <View style={s.empty}>
+    <View style={[s.empty, { paddingTop: topInsetPad + 16, paddingBottom: bottomInsetPad + 16 }]}>
       {loadingMsgs ? (
         <ActivityIndicator color={t.accent} />
       ) : (
@@ -1277,13 +1283,67 @@ function ChatInner() {
 
   return (
     <View style={[s.root, { backgroundColor: t.bg }]}>
-      {header}
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      <GestureDetector gesture={chatSwipeGesture}>
+        <View collapsable={false} style={{ flex: 1 }}>
+          {!messages.length && !live ? (
+            emptyState
+          ) : (
+            <FlatList
+              ref={listRef}
+              data={reversed}
+              inverted
+              keyExtractor={(m) => m.id}
+              renderItem={({ item }) => (
+                <MessageItem
+                  m={item}
+                  chatId={current || ''}
+                  bot={botsById[item.bot || info?.bot || 'default'] || activeBot}
+                  botsById={botsById}
+                  traceId={item.role === 'assistant' ? matchTrace(item, traces) : ''}
+                  retryText={retryTexts[item.id] ?? null}
+                  actions={actions}
+                />
+              )}
+              ListHeaderComponent={listHeader}
+              ListFooterComponent={
+                msgSearch && !shown.length ? (
+                  <Text style={[s.muted, { color: t.muted, textAlign: 'center', marginVertical: 24 }]}>
+                    Nada encontrado.
+                  </Text>
+                ) : undefined
+              }
+              contentContainerStyle={{
+                paddingHorizontal: 14,
+                paddingTop: bottomInsetPad + 10,
+                paddingBottom: topInsetPad + 10,
+              }}
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustContentInsets={false}
+              keyboardDismissMode="interactive"
+              keyboardShouldPersistTaps="handled"
+              onScroll={onListScroll}
+              scrollEventThrottle={64}
+              initialNumToRender={14}
+              maxToRenderPerBatch={10}
+              windowSize={11}
+              removeClippedSubviews={Platform.OS === 'android'}
+            />
+          )}
+        </View>
+      </GestureDetector>
+
+      <View
+        pointerEvents="box-none"
+        style={s.topOverlay}
+        onLayout={(e) => {
+          const h = Math.ceil(e.nativeEvent.layout.height);
+          if (h > 0 && Math.abs(h - headerH) > 1) setHeaderH(h);
+        }}
       >
+        {header}
+
         {msgSearchOpen ? (
-          <View style={[s.searchBar, { backgroundColor: t.sunken, borderColor: t.border }]}>
+          <GlassSurface style={s.searchBar}>
             <NativeIcon sf="magnifyingglass" fallback="search" size={15} color={t.muted} />
             <TextInput
               autoFocus
@@ -1302,11 +1362,11 @@ function ChatInner() {
                 setMsgSearch('');
               }}
             />
-          </View>
+          </GlassSurface>
         ) : null}
 
         {runningTasks.length ? (
-          <View style={[s.tasks, { backgroundColor: t.card, borderColor: t.border }]}>
+          <GlassSurface style={s.tasks}>
             <NativeIcon sf="square.stack.3d.up" fallback="layers-outline" size={14} color={t.accent} />
             {runningTasks.map((tk: any) => (
               <View key={tk.id} style={[s.taskChip, { backgroundColor: t.sunken }]}>
@@ -1327,143 +1387,111 @@ function ChatInner() {
                 </Pressable>
               </View>
             ))}
-          </View>
+          </GlassSurface>
         ) : null}
 
-        {loadErr ? <Text style={[s.err, { color: t.danger }]}>{loadErr}</Text> : null}
-
-        <GestureDetector gesture={chatSwipeGesture}>
-          <View collapsable={false} style={{ flex: 1 }}>
-            {!messages.length && !live ? (
-              emptyState
-            ) : (
-              <FlatList
-                ref={listRef}
-                data={reversed}
-                inverted
-                keyExtractor={(m) => m.id}
-                renderItem={({ item }) => (
-                  <MessageItem
-                    m={item}
-                    chatId={current || ''}
-                    bot={botsById[item.bot || info?.bot || 'default'] || activeBot}
-                    botsById={botsById}
-                    traceId={item.role === 'assistant' ? matchTrace(item, traces) : ''}
-                    retryText={retryTexts[item.id] ?? null}
-                    actions={actions}
-                  />
-                )}
-                ListHeaderComponent={listHeader}
-                ListFooterComponent={
-                  msgSearch && !shown.length ? (
-                    <Text style={[s.muted, { color: t.muted, textAlign: 'center', marginVertical: 24 }]}>
-                      Nada encontrado.
-                    </Text>
-                  ) : undefined
-                }
-                contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 10 }}
-                keyboardDismissMode="interactive"
-                keyboardShouldPersistTaps="handled"
-                onScroll={onListScroll}
-                scrollEventThrottle={64}
-                initialNumToRender={14}
-                maxToRenderPerBatch={10}
-                windowSize={11}
-                removeClippedSubviews={Platform.OS === 'android'}
-              />
-            )}
-          </View>
-        </GestureDetector>
-
-        {!atBottom ? (
-          <Pressable
-            style={({ pressed }) => [
-              s.toBottomWrap,
-              {
-                bottom: composerBottomPad + 72,
-                opacity: pressed ? 0.8 : 1,
-                transform: [{ scale: pressed ? 0.94 : 1 }],
-              },
-            ]}
-            onPress={() => {
-              glassHaptic.light();
-              listRef.current?.scrollToOffset({ offset: 0, animated: true });
-              setAtBottom(true);
-            }}
-            accessibilityLabel="Ir para o fim"
-          >
-            <GlassSurface isInteractive style={s.toBottom}>
-              <NativeIcon sf="arrow.down" fallback="arrow-down" size={18} color={t.text} weight="semibold" />
-            </GlassSurface>
-          </Pressable>
+        {loadErr ? (
+          <GlassSurface style={s.errBanner}>
+            <Text style={[s.err, { color: t.danger }]}>{loadErr}</Text>
+          </GlassSurface>
         ) : null}
+      </View>
 
-        <View style={{ paddingBottom: composerBottomPad }}>
-          {queuedAhead > 0 ? (
-            <View style={{ alignItems: 'center', marginBottom: 4 }}>
-              <Badge kind="warn">{queuedAhead} na fila aguardando</Badge>
-            </View>
-          ) : null}
-          {sessNote ? (
-            <View
-              style={[
-                s.sessNote,
+      <KeyboardAvoidingView
+        pointerEvents="box-none"
+        style={s.bottomKAV}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <View pointerEvents="box-none" style={s.bottomStack}>
+          {!atBottom ? (
+            <Pressable
+              style={({ pressed }) => [
+                s.toBottomWrap,
                 {
-                  backgroundColor: t.card,
-                  borderColor: sessNote.live ? t.ok + '88' : t.border,
+                  opacity: pressed ? 0.8 : 1,
+                  transform: [{ scale: pressed ? 0.94 : 1 }],
                 },
               ]}
-            >
-              <NativeIcon
-                sf={sessNote.channel === 'whatsapp' ? 'message.fill' : 'paperplane.fill'}
-                fallback={sessNote.channel === 'whatsapp' ? 'logo-whatsapp' : 'paper-plane'}
-                size={14}
-                color={sessNote.channel === 'whatsapp' ? '#25d366' : '#2aabee'}
-              />
-              <Text style={[s.muted, { color: t.muted, flex: 1 }]}>
-                {sessNote.live
-                  ? `Sessão ao vivo do ${channelLabel(sessNote.channel)}: o que você enviar aqui entra na mesma conversa.`
-                  : `Histórico arquivado do ${channelLabel(sessNote.channel)}.`}
-              </Text>
-            </View>
-          ) : null}
-          {activeLimit ? (
-            <Pressable
-              style={[s.sessNote, { backgroundColor: t.card, borderColor: t.danger + '88' }]}
               onPress={() => {
                 glassHaptic.light();
-                setLimitModal(activeLimit);
+                listRef.current?.scrollToOffset({ offset: 0, animated: true });
+                setAtBottom(true);
               }}
+              accessibilityLabel="Ir para o fim"
             >
-              <NativeIcon sf="exclamationmark.triangle" fallback="warning-outline" size={14} color={t.danger} />
-              <Text style={[s.muted, { flex: 1, color: t.danger }]}>
-                Limite de uso do provedor atingido. Toque para detalhes.
-              </Text>
+              <GlassSurface isInteractive style={s.toBottom}>
+                <NativeIcon sf="arrow.down" fallback="arrow-down" size={18} color={t.text} weight="semibold" />
+              </GlassSurface>
             </Pressable>
           ) : null}
-          <Composer
-            ref={composer}
-            text={text}
-            setText={setText}
-            files={files}
-            setFiles={setFiles}
-            onSend={() => {
-              send();
+
+          <View
+            pointerEvents="box-none"
+            style={{ paddingBottom: composerBottomPad }}
+            onLayout={(e) => {
+              const h = Math.ceil(e.nativeEvent.layout.height);
+              if (h > 0 && Math.abs(h - composerH) > 1) setComposerH(h);
             }}
-            onSendVoice={(v) => {
-              send(v);
-            }}
-            onStop={stop}
-            sending={sending}
-            running={Boolean(live)}
-            bots={bots}
-            skills={skillsL.data || []}
-            model={ml}
-            autoOn={autoOn}
-            limited={Boolean(activeLimit)}
-            onModel={() => setShowModel(true)}
-            placeholder={`Mensagem para ${activeBot?.name || 'Agent'}…`}
-          />
+          >
+            {queuedAhead > 0 ? (
+              <View pointerEvents="box-none" style={{ alignItems: 'center', marginBottom: 4 }}>
+                <Badge kind="warn">{queuedAhead} na fila aguardando</Badge>
+              </View>
+            ) : null}
+            {sessNote ? (
+              <GlassSurface style={s.sessNote}>
+                <NativeIcon
+                  sf={sessNote.channel === 'whatsapp' ? 'message.fill' : 'paperplane.fill'}
+                  fallback={sessNote.channel === 'whatsapp' ? 'logo-whatsapp' : 'paper-plane'}
+                  size={14}
+                  color={sessNote.channel === 'whatsapp' ? '#25d366' : '#2aabee'}
+                />
+                <Text style={[s.muted, { color: t.muted, flex: 1 }]}>
+                  {sessNote.live
+                    ? `Sessão ao vivo do ${channelLabel(sessNote.channel)}: o que você enviar aqui entra na mesma conversa.`
+                    : `Histórico arquivado do ${channelLabel(sessNote.channel)}.`}
+                </Text>
+              </GlassSurface>
+            ) : null}
+            {activeLimit ? (
+              <Pressable
+                onPress={() => {
+                  glassHaptic.light();
+                  setLimitModal(activeLimit);
+                }}
+              >
+                <GlassSurface isInteractive tintColor={t.danger} style={s.sessNote}>
+                  <NativeIcon sf="exclamationmark.triangle" fallback="warning-outline" size={14} color={t.danger} />
+                  <Text style={[s.muted, { flex: 1, color: t.danger }]}>
+                    Limite de uso do provedor atingido. Toque para detalhes.
+                  </Text>
+                </GlassSurface>
+              </Pressable>
+            ) : null}
+            <Composer
+              ref={composer}
+              text={text}
+              setText={setText}
+              files={files}
+              setFiles={setFiles}
+              onSend={() => {
+                send();
+              }}
+              onSendVoice={(v) => {
+                send(v);
+              }}
+              onStop={stop}
+              sending={sending}
+              running={Boolean(live)}
+              bots={bots}
+              skills={skillsL.data || []}
+              model={ml}
+              autoOn={autoOn}
+              limited={Boolean(activeLimit)}
+              onModel={() => setShowModel(true)}
+              placeholder={`Mensagem para ${activeBot?.name || 'Agent'}…`}
+            />
+          </View>
         </View>
       </KeyboardAvoidingView>
 
@@ -1616,14 +1644,28 @@ function ChatInner() {
 
 const s = StyleSheet.create({
   root: { flex: 1 },
+  topOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+  },
+  bottomKAV: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 20,
+  },
+  bottomStack: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
     paddingHorizontal: 12,
-    paddingBottom: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingBottom: 6,
   },
   circleBtn: {
     width: 38,
@@ -1636,6 +1678,9 @@ const s = StyleSheet.create({
   pillWrap: { flex: 1, alignItems: 'center', minWidth: 0 },
   pillPressable: { maxWidth: '100%' },
   botPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 999,
     minHeight: 38,
     paddingHorizontal: 12,
     paddingVertical: 5,
@@ -1659,6 +1704,11 @@ const s = StyleSheet.create({
   },
   unreadText: { color: '#ffffff', fontSize: 10, fontWeight: '700' },
   muted: { fontSize: 12.5, lineHeight: 17 },
+  errBanner: {
+    marginHorizontal: 12,
+    marginTop: 6,
+    borderRadius: 14,
+  },
   err: { padding: 10, textAlign: 'center', fontSize: 13.5 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 },
   projBadge: {
@@ -1684,10 +1734,9 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     marginHorizontal: 12,
-    marginTop: 8,
+    marginTop: 6,
     paddingHorizontal: 12,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 999,
   },
   tasks: {
     flexDirection: 'row',
@@ -1695,10 +1744,9 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     marginHorizontal: 12,
-    marginTop: 8,
+    marginTop: 6,
     padding: 8,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 16,
   },
   taskChip: {
     flexDirection: 'row',
@@ -1708,7 +1756,7 @@ const s = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 999,
   },
-  toBottomWrap: { position: 'absolute', right: 16, bottom: 92 },
+  toBottomWrap: { alignSelf: 'flex-end', marginRight: 16, marginBottom: 8 },
   toBottom: {
     width: 40,
     height: 40,
@@ -1721,10 +1769,9 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     marginHorizontal: 12,
-    marginBottom: 4,
+    marginBottom: 6,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 16,
   },
 });

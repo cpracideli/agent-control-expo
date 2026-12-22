@@ -323,7 +323,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
 
   if (rec?.locked) {
     return (
-      <View style={s.wrap}>
+      <View pointerEvents="box-none" style={s.wrap}>
         <GlassSurface isInteractive style={s.recBox}>
           <View style={[s.recDot, { backgroundColor: t.danger }]} />
           <RecClock recorder={recorder} color={t.text} />
@@ -345,7 +345,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
   }
 
   return (
-    <View style={s.wrap}>
+    <View pointerEvents="box-none" style={s.wrap}>
       {acOpen ? (
         <GlassSurface style={s.pop}>
           {mentionItems.length
@@ -429,7 +429,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, r
         </GlassSurface>
       ) : null}
 
-      <GlassGroup spacing={8} style={s.dockRow}>
+      <GlassGroup spacing={8} pointerEvents="box-none" style={s.dockRow}>
         {!rec ? (
           <Pressable
             onPress={() => {
