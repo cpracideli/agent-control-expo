@@ -18,6 +18,8 @@ export default function AppLayout() {
         headerTitleStyle: { color: t.text },
         headerLargeTitleStyle: { color: t.text },
         contentStyle: { backgroundColor: t.bg },
+        gestureEnabled: true,
+        fullScreenGestureEnabled: true,
       }}
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />

@@ -3,11 +3,8 @@ import React, { createContext, useCallback, useContext, useRef, useState } from 
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleProp,
   StyleSheet,
   Text,
@@ -18,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SFSymbol } from 'sf-symbols-typescript';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic, type IoniconsName } from '@/components/glass';
+import { DraggableSheet } from '@/components/DraggableSheet';
 
 export type IconName = IoniconsName;
 
@@ -246,7 +244,7 @@ export function Chip({
   );
 }
 
-// Folha inferior (bottom sheet) estilo iOS 26 com grabber, safe area e teclado.
+// Folha inferior (bottom sheet) estilo iOS 26 com gesto 1:1, grabber, safe area e teclado.
 export function Sheet({
   visible,
   title,
@@ -264,59 +262,18 @@ export function Sheet({
   full?: boolean;
   right?: React.ReactNode;
 }) {
-  const t = useTheme();
-  const insets = useSafeAreaInsets();
-  const sheetBottom = Math.min(Math.max(insets.bottom, 20), 34);
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <Pressable style={k.scrim} onPress={onClose} accessibilityLabel="Fechar" />
-        <View
-          style={[
-            k.sheet,
-            {
-              backgroundColor: t.bg,
-              borderColor: t.border,
-            },
-            full && { height: '88%' },
-          ]}
-        >
-          <View style={[k.grabber, { backgroundColor: t.sep }]} />
-          {title || right ? (
-            <View style={k.sheetHead}>
-              <Text style={[k.sheetTitle, { color: t.text }]} numberOfLines={1}>
-                {title}
-              </Text>
-              {right}
-              <Pressable
-                onPress={() => {
-                  glassHaptic.light();
-                  onClose();
-                }}
-                hitSlop={10}
-                accessibilityLabel="Fechar"
-                style={({ pressed }) => [
-                  k.closePill,
-                  { backgroundColor: t.sunken, opacity: pressed ? 0.7 : 1 },
-                ]}
-              >
-                <NativeIcon sf="xmark" fallback="close" size={14} color={t.muted} weight="bold" />
-              </Pressable>
-            </View>
-          ) : null}
-          {scroll ? (
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: sheetBottom + 16 }}
-            >
-              {children}
-            </ScrollView>
-          ) : (
-            <View style={{ flex: 1 }}>{children}</View>
-          )}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    <DraggableSheet
+      visible={visible}
+      title={title}
+      onClose={onClose}
+      scroll={scroll}
+      full={full}
+      fullHeight="88%"
+      right={right}
+    >
+      {children}
+    </DraggableSheet>
   );
 }
 

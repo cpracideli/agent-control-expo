@@ -1,12 +1,24 @@
 // Páginas e Mini-Apps: lista com busca/filtros, prévia ao vivo (WebView + window.PageData), criar/editar, modelos,
 // histórico de versões, dados persistentes, link público (copiar/compartilhar) e remoção. Deep link: /dashboards?id=ID.
-import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, Linking, Modal, Pressable, RefreshControl, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { FlatList, Linking, Modal, Pressable, RefreshControl, Share, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, {
+  Extrapolation,
+  cancelAnimation,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useTheme, type ThemeColors } from '@/constants/theme';
-import { GlassSurface, NativeIcon } from '@/components/glass';
+import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { Card, SegmentedControl } from '@/components/ui';
 import { PG_FILTERS, filterPages, pagesApi, publicUrlOf, type PageItem } from '@/lib/dashboards/api';
 import { MINI_APP_HTML } from '@/lib/dashboards/templates';
@@ -248,19 +260,101 @@ function FullPreview({ page, rev, onReload, onData, onClose, onCopy }: { page: P
   const t = useTheme();
   const s = useMemo(() => makeStyles(t), [t]);
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
+  const translateY = useSharedValue(0);
+  const startY = useSharedValue(0);
+  const closing = useSharedValue(false);
+  const didEnd = useSharedValue(false);
+
+  useEffect(() => {
+    if (!page) return;
+    cancelAnimation(translateY);
+    translateY.value = 0;
+    closing.value = false;
+    didEnd.value = false;
+  }, [page, closing, didEnd, translateY]);
+
+  const dismissWithHaptic = useCallback(() => {
+    glassHaptic.light();
+    onClose();
+  }, [onClose]);
+
+  const headerSwipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetY(10)
+        .failOffsetX([-24, 24])
+        .onBegin(() => {
+          cancelAnimation(translateY);
+          closing.value = false;
+          didEnd.value = false;
+          startY.value = translateY.value;
+        })
+        .onUpdate((e) => {
+          const next = startY.value + e.translationY;
+          translateY.value = next >= 0 ? next : next * 0.14;
+        })
+        .onEnd((e) => {
+          didEnd.value = true;
+          if (translateY.value > 100 || e.velocityY > 600) {
+            closing.value = true;
+            const target = Math.max(height, 640);
+            translateY.value = reducedMotion
+              ? withTiming(target, { duration: 130 }, (finished) => {
+                  if (finished) runOnJS(dismissWithHaptic)();
+                })
+              : withSpring(
+                  target,
+                  {
+                    velocity: Math.max(e.velocityY, 600),
+                    damping: 30,
+                    stiffness: 320,
+                    mass: 0.75,
+                    overshootClamping: true,
+                  },
+                  (finished) => {
+                    if (finished) runOnJS(dismissWithHaptic)();
+                  },
+                );
+          } else {
+            translateY.value = reducedMotion
+              ? withTiming(0, { duration: 130 })
+              : withSpring(0, { velocity: e.velocityY, damping: 24, stiffness: 320, mass: 0.85 });
+          }
+        })
+        .onFinalize(() => {
+          if (!didEnd.value && !closing.value && translateY.value !== 0) {
+            translateY.value = reducedMotion
+              ? withTiming(0, { duration: 130 })
+              : withSpring(0, { damping: 24, stiffness: 320, mass: 0.85 });
+          }
+        }),
+    [closing, didEnd, dismissWithHaptic, height, reducedMotion, startY, translateY],
+  );
+
+  const modalAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.value }],
+    opacity: interpolate(translateY.value, [0, 420], [1, 0.35], Extrapolation.CLAMP),
+  }));
+
   return (
     <Modal visible={Boolean(page)} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen" statusBarTranslucent>
-      <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }}>
-        <View style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
-          <GlassSurface style={s.fullHead}>
-            <IconBtn icon="close" sf="xmark" label="Fechar" onPress={onClose} />
-            <Text style={{ color: t.text, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>{page?.title}</Text>
-            {onCopy ? <IconBtn icon="link-outline" sf="link" label="Copiar link público" onPress={onCopy} /> : null}
-            <IconBtn icon="refresh" sf="arrow.clockwise" label="Recarregar prévia" onPress={onReload} />
-          </GlassSurface>
-        </View>
-        {page ? <PagePreview page={page} rev={rev} onData={onData} style={{ borderRadius: 0, borderWidth: 0 }} /> : null}
-      </View>
+      <GestureHandlerRootView style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }}>
+        <Animated.View style={[{ flex: 1, backgroundColor: t.bg, paddingTop: insets.top }, modalAnimStyle]}>
+          <GestureDetector gesture={headerSwipe}>
+            <View collapsable={false} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
+              <GlassSurface style={s.fullHead}>
+                <IconBtn icon="close" sf="xmark" label="Fechar" onPress={onClose} />
+                <Text style={{ color: t.text, fontSize: 16, fontWeight: '700', flex: 1 }} numberOfLines={1}>{page?.title}</Text>
+                {onCopy ? <IconBtn icon="link-outline" sf="link" label="Copiar link público" onPress={onCopy} /> : null}
+                <IconBtn icon="refresh" sf="arrow.clockwise" label="Recarregar prévia" onPress={onReload} />
+              </GlassSurface>
+            </View>
+          </GestureDetector>
+          {page ? <PagePreview page={page} rev={rev} onData={onData} style={{ borderRadius: 0, borderWidth: 0 }} /> : null}
+        </Animated.View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

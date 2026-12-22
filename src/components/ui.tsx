@@ -1,8 +1,6 @@
 import React from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -19,6 +17,7 @@ import {
 import type { SFSymbol } from 'sf-symbols-typescript';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic, type IoniconsName } from '@/components/glass';
+import { DraggableSheet } from '@/components/DraggableSheet';
 
 export function Screen({
   children,
@@ -557,54 +556,21 @@ export function SheetModal({
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
-  const t = useTheme();
-
   return (
-    <Modal
+    <DraggableSheet
       visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-      statusBarTranslucent
+      onClose={onClose}
+      title={title}
+      scroll={false}
+      maxHeight="85%"
+      borderRadius={30}
+      closeSize={30}
+      showCloseWithoutTitle
+      sheetStyle={[s.sheetCard, style]}
+      bodyStyle={s.sheetBody}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={s.sheetRoot}
-      >
-        <Pressable style={s.sheetScrim} onPress={onClose} />
-        <View
-          style={[
-            s.sheetCard,
-            {
-              backgroundColor: t.bg,
-              borderColor: t.border,
-            },
-            style,
-          ]}
-        >
-          <View style={[s.grabber, { backgroundColor: t.sep }]} />
-          <View style={s.sheetHeader}>
-            <Text style={[s.sheetTitle, { color: t.text }]} numberOfLines={1}>
-              {title ?? ''}
-            </Text>
-            <Pressable
-              onPress={() => {
-                haptic.light();
-                onClose();
-              }}
-              hitSlop={10}
-              style={({ pressed }) => [
-                s.sheetClose,
-                { backgroundColor: t.sunken, opacity: pressed ? 0.7 : 1 },
-              ]}
-            >
-              <NativeIcon sf="xmark" fallback="close" size={14} color={t.muted} weight="bold" />
-            </Pressable>
-          </View>
-          <View style={s.sheetBody}>{children}</View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      {children}
+    </DraggableSheet>
   );
 }
 
@@ -799,41 +765,10 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.38)',
   },
   sheetCard: {
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 16,
-    paddingTop: 10,
     paddingBottom: Platform.OS === 'ios' ? 34 : 24,
-    maxHeight: '85%',
-    gap: 12,
-  },
-  grabber: {
-    width: 36,
-    height: 5,
-    borderRadius: 999,
-    alignSelf: 'center',
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 4,
-  },
-  sheetTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    letterSpacing: -0.3,
-    flex: 1,
-  },
-  sheetClose: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   sheetBody: {
+    paddingHorizontal: 16,
     gap: 10,
   },
 });

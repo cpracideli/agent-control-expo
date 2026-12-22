@@ -19,6 +19,16 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  cancelAnimation,
+  runOnJS,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic as glassHaptic } from '@/components/glass';
@@ -904,112 +914,207 @@ function ChatInner() {
     return parts.join(' · ') || activeBot?.name || 'Agent';
   }, [live, autoOn, ml, activeProject?.name, activeBot?.name]);
 
+  // ---------- gestos nativos para abrir menus ----------
+  const anyModalOpen = Boolean(
+    showList ||
+      showModel ||
+      showMore ||
+      menu ||
+      renaming ||
+      correctMsg ||
+      capture ||
+      selText ||
+      taskOpen ||
+      undoOpen ||
+      moveChat ||
+      limitModal,
+  );
+  const reducedMotion = useReducedMotion();
+  const pillPullY = useSharedValue(0);
+  const pillDidEnd = useSharedValue(false);
+
+  const openConversationsByGesture = useCallback(() => {
+    glassHaptic.light();
+    setShowList(true);
+  }, []);
+
+  const openMoreByGesture = useCallback(() => {
+    glassHaptic.light();
+    setShowMore(true);
+  }, []);
+
+  const openModelByGesture = useCallback(() => {
+    if (!info) return;
+    glassHaptic.light();
+    setShowModel(true);
+  }, [info]);
+
+  const chatSwipeGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!anyModalOpen)
+        .activeOffsetX([-28, 28])
+        .failOffsetY([-18, 18])
+        .onEnd((e) => {
+          if (e.translationX > 56 || e.velocityX > 550) {
+            runOnJS(openConversationsByGesture)();
+          } else if (e.translationX < -56 || e.velocityX < -550) {
+            runOnJS(openMoreByGesture)();
+          }
+        }),
+    [anyModalOpen, openConversationsByGesture, openMoreByGesture],
+  );
+
+  const headerPullGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!anyModalOpen && Boolean(info))
+        .activeOffsetY(16)
+        .failOffsetX([-20, 20])
+        .onBegin(() => {
+          cancelAnimation(pillPullY);
+          pillDidEnd.value = false;
+        })
+        .onUpdate((e) => {
+          const dy = e.translationY;
+          pillPullY.value = dy > 0 ? Math.min(dy * 0.32, 18) : dy * 0.08;
+        })
+        .onEnd((e) => {
+          pillDidEnd.value = true;
+          const shouldOpen = e.translationY > 36 || e.velocityY > 400;
+          pillPullY.value = reducedMotion
+            ? withTiming(0, { duration: 120 })
+            : withSpring(0, { damping: 22, stiffness: 360, mass: 0.7 });
+          if (shouldOpen) {
+            runOnJS(openModelByGesture)();
+          }
+        })
+        .onFinalize(() => {
+          if (!pillDidEnd.value && pillPullY.value !== 0) {
+            pillPullY.value = reducedMotion
+              ? withTiming(0, { duration: 120 })
+              : withSpring(0, { damping: 22, stiffness: 360, mass: 0.7 });
+          }
+        }),
+    [anyModalOpen, info, openModelByGesture, pillDidEnd, pillPullY, reducedMotion],
+  );
+
+  const pillPullStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: pillPullY.value }],
+  }));
+
   // ---------- render ----------
   const header = (
-    <GlassSurface
-      noBorder
-      fallbackBg={t.panel}
-      style={[
-        s.header,
-        {
-          paddingTop: insets.top + 6,
-          borderBottomColor: t.border,
-        },
-      ]}
-    >
-      <Pressable
-        onPress={() => {
-          glassHaptic.selection();
-          setShowList(true);
-        }}
-        accessibilityRole="button"
-        accessibilityLabel="Histórico de conversas"
-        style={({ pressed }) => ({
-          opacity: pressed ? 0.78 : 1,
-          transform: [{ scale: pressed ? 0.94 : 1 }],
-        })}
-      >
-        <GlassSurface isInteractive style={s.circleBtn}>
-          <NativeIcon sf="line.3.horizontal" fallback="menu" size={19} color={t.text} weight="medium" />
-        </GlassSurface>
-        {unreadOthers ? (
-          <View style={[s.unreadDot, { backgroundColor: t.danger }]}>
-            <Text style={s.unreadText}>{unreadOthers > 9 ? '9+' : unreadOthers}</Text>
-          </View>
-        ) : null}
-      </Pressable>
-
-      <Pressable
-        style={({ pressed }) => [
-          s.pillWrap,
-          { opacity: pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
-        ]}
-        onPress={() => {
-          if (!info) return;
-          glassHaptic.selection();
-          setShowModel(true);
-        }}
-        onLongPress={() => {
-          if (!info) return;
-          glassHaptic.medium();
-          setRenaming(info);
-        }}
-        accessibilityRole="button"
-        accessibilityLabel="Selecionar bot e modelo"
-      >
-        <GlassPill style={s.botPill}>
-          <View
-            style={[
-              s.statusDot,
-              { backgroundColor: activeLimit ? t.danger : live ? t.warn : t.ok },
-            ]}
-          />
-          <ProvIcon id={info?.provider || providers.data?.defaultProvider || 'claude'} size={15} />
-          <View style={s.pillTxt}>
-            <Text style={[s.headTitle, { color: t.text }]} numberOfLines={1}>
-              {info?.title || activeBot?.name || 'Chat'}
-            </Text>
-            <Text style={[s.headSub, { color: activeLimit ? t.danger : t.muted }]} numberOfLines={1}>
-              {pillSub}
-            </Text>
-          </View>
-          <NativeIcon sf="chevron.down" fallback="chevron-down" size={12} color={t.muted} weight="semibold" />
-        </GlassPill>
-      </Pressable>
-
-      <View style={s.headRight}>
-        <Pressable
-          onPress={() => newChat()}
-          accessibilityRole="button"
-          accessibilityLabel="Nova conversa"
-          style={({ pressed }) => ({
-            opacity: pressed ? 0.78 : 1,
-            transform: [{ scale: pressed ? 0.94 : 1 }],
-          })}
+    <GestureDetector gesture={headerPullGesture}>
+      <View collapsable={false}>
+        <GlassSurface
+          noBorder
+          fallbackBg={t.panel}
+          style={[
+            s.header,
+            {
+              paddingTop: insets.top + 6,
+              borderBottomColor: t.border,
+            },
+          ]}
         >
-          <GlassSurface isInteractive style={s.circleBtn}>
-            <NativeIcon sf="square.and.pencil" fallback="create-outline" size={18} color={t.text} weight="medium" />
-          </GlassSurface>
-        </Pressable>
-
         <Pressable
           onPress={() => {
             glassHaptic.selection();
-            setShowMore(true);
+            setShowList(true);
           }}
           accessibilityRole="button"
-          accessibilityLabel="Mais opções"
+          accessibilityLabel="Histórico de conversas"
           style={({ pressed }) => ({
             opacity: pressed ? 0.78 : 1,
             transform: [{ scale: pressed ? 0.94 : 1 }],
           })}
         >
           <GlassSurface isInteractive style={s.circleBtn}>
-            <NativeIcon sf="ellipsis" fallback="ellipsis-horizontal" size={18} color={t.text} weight="semibold" />
+            <NativeIcon sf="line.3.horizontal" fallback="menu" size={19} color={t.text} weight="medium" />
           </GlassSurface>
+          {unreadOthers ? (
+            <View style={[s.unreadDot, { backgroundColor: t.danger }]}>
+              <Text style={s.unreadText}>{unreadOthers > 9 ? '9+' : unreadOthers}</Text>
+            </View>
+          ) : null}
         </Pressable>
+
+        <Animated.View style={[s.pillWrap, pillPullStyle]}>
+          <Pressable
+            style={({ pressed }) => [
+              s.pillPressable,
+              { opacity: pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
+            ]}
+            onPress={() => {
+              if (!info) return;
+              glassHaptic.selection();
+              setShowModel(true);
+            }}
+            onLongPress={() => {
+              if (!info) return;
+              glassHaptic.medium();
+              setRenaming(info);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Selecionar bot e modelo"
+          >
+            <GlassPill style={s.botPill}>
+              <View
+                style={[
+                  s.statusDot,
+                  { backgroundColor: activeLimit ? t.danger : live ? t.warn : t.ok },
+                ]}
+              />
+              <ProvIcon id={info?.provider || providers.data?.defaultProvider || 'claude'} size={15} />
+              <View style={s.pillTxt}>
+                <Text style={[s.headTitle, { color: t.text }]} numberOfLines={1}>
+                  {info?.title || activeBot?.name || 'Chat'}
+                </Text>
+                <Text style={[s.headSub, { color: activeLimit ? t.danger : t.muted }]} numberOfLines={1}>
+                  {pillSub}
+                </Text>
+              </View>
+              <NativeIcon sf="chevron.down" fallback="chevron-down" size={12} color={t.muted} weight="semibold" />
+            </GlassPill>
+          </Pressable>
+        </Animated.View>
+
+        <View style={s.headRight}>
+          <Pressable
+            onPress={() => newChat()}
+            accessibilityRole="button"
+            accessibilityLabel="Nova conversa"
+            style={({ pressed }) => ({
+              opacity: pressed ? 0.78 : 1,
+              transform: [{ scale: pressed ? 0.94 : 1 }],
+            })}
+          >
+            <GlassSurface isInteractive style={s.circleBtn}>
+              <NativeIcon sf="square.and.pencil" fallback="create-outline" size={18} color={t.text} weight="medium" />
+            </GlassSurface>
+          </Pressable>
+
+          <Pressable
+            onPress={() => {
+              glassHaptic.selection();
+              setShowMore(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Mais opções"
+            style={({ pressed }) => ({
+              opacity: pressed ? 0.78 : 1,
+              transform: [{ scale: pressed ? 0.94 : 1 }],
+            })}
+          >
+            <GlassSurface isInteractive style={s.circleBtn}>
+              <NativeIcon sf="ellipsis" fallback="ellipsis-horizontal" size={18} color={t.text} weight="semibold" />
+            </GlassSurface>
+          </Pressable>
+        </View>
+        </GlassSurface>
       </View>
-    </GlassSurface>
+    </GestureDetector>
   );
 
   const listHeader = (
@@ -1171,44 +1276,48 @@ function ChatInner() {
 
         {loadErr ? <Text style={[s.err, { color: t.danger }]}>{loadErr}</Text> : null}
 
-        {!messages.length && !live ? (
-          emptyState
-        ) : (
-          <FlatList
-            ref={listRef}
-            data={reversed}
-            inverted
-            keyExtractor={(m) => m.id}
-            renderItem={({ item }) => (
-              <MessageItem
-                m={item}
-                chatId={current || ''}
-                bot={botsById[item.bot || info?.bot || 'default'] || activeBot}
-                botsById={botsById}
-                traceId={item.role === 'assistant' ? matchTrace(item, traces) : ''}
-                retryText={retryTexts[item.id] ?? null}
-                actions={actions}
+        <GestureDetector gesture={chatSwipeGesture}>
+          <View collapsable={false} style={{ flex: 1 }}>
+            {!messages.length && !live ? (
+              emptyState
+            ) : (
+              <FlatList
+                ref={listRef}
+                data={reversed}
+                inverted
+                keyExtractor={(m) => m.id}
+                renderItem={({ item }) => (
+                  <MessageItem
+                    m={item}
+                    chatId={current || ''}
+                    bot={botsById[item.bot || info?.bot || 'default'] || activeBot}
+                    botsById={botsById}
+                    traceId={item.role === 'assistant' ? matchTrace(item, traces) : ''}
+                    retryText={retryTexts[item.id] ?? null}
+                    actions={actions}
+                  />
+                )}
+                ListHeaderComponent={listHeader}
+                ListFooterComponent={
+                  msgSearch && !shown.length ? (
+                    <Text style={[s.muted, { color: t.muted, textAlign: 'center', marginVertical: 24 }]}>
+                      Nada encontrado.
+                    </Text>
+                  ) : undefined
+                }
+                contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 10 }}
+                keyboardDismissMode="interactive"
+                keyboardShouldPersistTaps="handled"
+                onScroll={onListScroll}
+                scrollEventThrottle={64}
+                initialNumToRender={14}
+                maxToRenderPerBatch={10}
+                windowSize={11}
+                removeClippedSubviews={Platform.OS === 'android'}
               />
             )}
-            ListHeaderComponent={listHeader}
-            ListFooterComponent={
-              msgSearch && !shown.length ? (
-                <Text style={[s.muted, { color: t.muted, textAlign: 'center', marginVertical: 24 }]}>
-                  Nada encontrado.
-                </Text>
-              ) : undefined
-            }
-            contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 10 }}
-            keyboardDismissMode="interactive"
-            keyboardShouldPersistTaps="handled"
-            onScroll={onListScroll}
-            scrollEventThrottle={64}
-            initialNumToRender={14}
-            maxToRenderPerBatch={10}
-            windowSize={11}
-            removeClippedSubviews={Platform.OS === 'android'}
-          />
-        )}
+          </View>
+        </GestureDetector>
 
         {!atBottom ? (
           <Pressable
@@ -1465,6 +1574,7 @@ const s = StyleSheet.create({
   },
   headRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   pillWrap: { flex: 1, alignItems: 'center', minWidth: 0 },
+  pillPressable: { maxWidth: '100%' },
   botPill: {
     minHeight: 38,
     paddingHorizontal: 12,
