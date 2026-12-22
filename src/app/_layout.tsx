@@ -11,14 +11,17 @@ function Gate() {
   const router = useRouter();
   useEffect(() => {
     if (!ready) return;
-    const inLogin = segments[0] === 'login';
-    if (!authed && !inLogin) router.replace('/login');
-    else if (authed && inLogin) router.replace('/chat');
+    const seg0 = segments[0] as string | undefined;
+    const inLogin = seg0 === 'login';
+    const inAuthCallback = seg0 === 'auth';
+    if (!authed && !inLogin && !inAuthCallback) router.replace('/login');
+    else if (authed && (inLogin || inAuthCallback)) router.replace('/chat');
   }, [ready, authed, segments]);
   if (!ready) return <View style={{ flex: 1, backgroundColor: theme.bg, justifyContent: 'center' }}><ActivityIndicator color={theme.accent} /></View>;
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
       <Stack.Screen name="login" />
+      <Stack.Screen name="auth" />
       <Stack.Screen name="(app)" />
     </Stack>
   );

@@ -1,11 +1,11 @@
-// Tela ao vivo (noVNC) numa WebView apontando para a mesma página que o iframe do painel web usa.
-// Autenticação: o documento recebe o header Cookie (authHeaders) e o script injetado antes do conteúdo grava
-// acp_session no cookie jar da WebView, para o módulo noVNC e o WebSocket /api/bridge/computer/ws.
-// Se a primeira carga voltar 401 (header Cookie ignorado pela plataforma), recarrega uma vez: o cookie já está no jar.
+// Tela ao vivo (noVNC) numa WebView apontando para /api/bridge/computer/viewer do bridge.
+// Autenticação: o documento recebe `Authorization: Bearer <token>` (authHeaders), o WebSocket recebe `?token=`
+// e o script injetado antes do conteúdo garante Bearer em fetch, `?token=` em WebSocket e token em cookie para sub-recursos.
+// Se a primeira carga voltar 401 (header ignorado pela plataforma), recarrega uma vez após o script rodar.
 import React, { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-import { authHeaders } from '@/lib/api';
+import { authHeaders, getSession } from '@/lib/api';
 import { computerUrls } from '@/lib/computer/api';
 import { VIEWER_INJECTED_AFTER, postScript, viewerInjectedBefore } from '@/lib/computer/viewerBridge';
 
@@ -21,8 +21,9 @@ const ComputerViewer = forwardRef<ViewerHandle, Props>(function ComputerViewer({
   const web = useRef<WebView<object>>(null);
   const loaded = useRef(false);
   const retried = useRef(false);
-  const source = useMemo(() => ({ uri: computerUrls.viewer(true), headers: authHeaders() }), []);
-  const before = useMemo(() => viewerInjectedBefore(), []);
+  const token = getSession();
+  const source = useMemo(() => ({ uri: computerUrls.viewer(true), headers: authHeaders() }), [token]);
+  const before = useMemo(() => viewerInjectedBefore(), [token]);
 
   useImperativeHandle(ref, () => ({
     post: (msg: any) => {

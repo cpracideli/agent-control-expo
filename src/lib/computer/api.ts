@@ -1,5 +1,5 @@
 // Endpoints e utilitários puros do Computador ao vivo (equivalente aos bridge.computer* de agent-control-panel/src/api.js).
-import { del, get, getBaseUrl, post } from '@/lib/api';
+import { appendTokenQuery, del, get, getBaseUrl, post } from '@/lib/api';
 
 export const enc = encodeURIComponent;
 
@@ -39,7 +39,10 @@ export const computerApi = {
 
 // URLs absolutas (montadas sobre getBaseUrl(), nunca fixas no código).
 export const computerUrls = {
-  viewer: (viewOnly: boolean) => getBaseUrl() + '/api/bridge/computer/viewer?viewOnly=' + (viewOnly ? '1' : '0') + '&ws=' + enc('/api/bridge/computer/ws'),
+  viewer: (viewOnly: boolean) => {
+    const wsPath = appendTokenQuery('/api/bridge/computer/ws');
+    return getBaseUrl() + '/api/bridge/computer/viewer?viewOnly=' + (viewOnly ? '1' : '0') + '&ws=' + enc(wsPath);
+  },
   screenshot: () => getBaseUrl() + '/api/bridge/computer/screenshot?t=' + Date.now(),
   frame: (id: string) => getBaseUrl() + '/api/bridge/computer/timeline/' + enc(id),
   events: () => getBaseUrl() + '/api/bridge/computer/events',
