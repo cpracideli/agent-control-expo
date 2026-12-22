@@ -259,7 +259,7 @@ function FullPreview({ page, rev, onReload, onData, onClose, onCopy }: { page: P
             <IconBtn icon="refresh" sf="arrow.clockwise" label="Recarregar prévia" onPress={onReload} />
           </GlassSurface>
         </View>
-        {page ? <PagePreview page={page} rev={rev} onData={onData} style={{ borderRadius: 0, borderWidth: 0, marginBottom: insets.bottom }} /> : null}
+        {page ? <PagePreview page={page} rev={rev} onData={onData} style={{ borderRadius: 0, borderWidth: 0 }} /> : null}
       </View>
     </Modal>
   );

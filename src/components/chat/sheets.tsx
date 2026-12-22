@@ -251,7 +251,7 @@ export function ChatListSheet({
         data={list}
         keyExtractor={(c) => c.id}
         renderItem={renderRow}
-        contentContainerStyle={{ padding: 14, gap: 6 }}
+        contentContainerStyle={{ padding: 14, gap: 6, paddingBottom: 40 }}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={loading} onRefresh={onRefresh} tintColor={t.accent} />}
         ListEmptyComponent={
@@ -1228,7 +1228,7 @@ export function SelectTextSheet({ text, onClose }: { text: string; onClose: () =
   const insets = useSafeAreaInsets();
   return (
     <Sheet visible title="Selecionar texto" onClose={onClose}>
-      <Text selectable style={{ color: t.text, fontSize: 16, lineHeight: 23, paddingBottom: insets.bottom }}>
+      <Text selectable style={{ color: t.text, fontSize: 16, lineHeight: 23, paddingBottom: Math.min(insets.bottom, 34) }}>
         {text}
       </Text>
     </Sheet>

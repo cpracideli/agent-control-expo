@@ -492,6 +492,7 @@ export function Sheet({
 }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
+  const sheetBottom = Math.min(Math.max(insets.bottom, 20), 34);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
@@ -502,7 +503,6 @@ export function Sheet({
             {
               backgroundColor: t.bg,
               borderColor: t.border,
-              paddingBottom: Math.max(insets.bottom, 14),
             },
             full && { height: '90%' },
           ]}
@@ -530,7 +530,10 @@ export function Sheet({
               </Pressable>
             </View>
           ) : null}
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10 }}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: sheetBottom + 16 }}
+          >
             {children}
           </ScrollView>
         </View>

@@ -46,7 +46,7 @@ export default function ArtifactViewer({ item, busy, onClose, onShare, onOpenWit
         {k === 'image' ? (
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center' }}
             maximumZoomScale={5} minimumZoomScale={1} centerContent bouncesZoom showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}>
-            <Image source={{ uri: url, headers: authHeaders() }} style={{ width, height: height - insets.top - insets.bottom - 72 }} contentFit="contain"
+            <Image source={{ uri: url, headers: authHeaders() }} style={{ width, height: height - insets.top - Math.min(insets.bottom, 34) - 72 }} contentFit="contain"
               onLoadEnd={() => setLoading(false)} transition={150} accessibilityLabel={item.origName} />
             {loading ? <ActivityIndicator color={t.accent} style={{ position: 'absolute' }} /> : null}
           </ScrollView>
@@ -62,7 +62,7 @@ export default function ArtifactViewer({ item, busy, onClose, onShare, onOpenWit
             <SmallBtn icon="share-outline" sf="square.and.arrow.up" label="Compartilhar / salvar" busy={busy === 'share' + item.name} onPress={() => onShare(item)} />
           </View>
         )}
-        <View style={{ height: insets.bottom, backgroundColor: rootBg }} />
+        <View style={{ height: Math.min(insets.bottom, 20), backgroundColor: rootBg }} />
       </View>
     </Modal>
   );
