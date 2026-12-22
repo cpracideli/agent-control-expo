@@ -113,21 +113,24 @@ function SideDrawer({ visible, title, onClose, right, children }: {
                 left: 0,
                 width: W,
                 backgroundColor: t.bg,
-                borderTopRightRadius: 24,
-                borderBottomRightRadius: 24,
+                borderTopRightRadius: 28,
+                borderBottomRightRadius: 28,
+                borderRightWidth: StyleSheet.hairlineWidth,
+                borderColor: t.border,
                 overflow: 'hidden',
-                paddingTop: insets.top + 8,
+                paddingTop: insets.top + 6,
                 shadowColor: '#000',
-                shadowOpacity: 0.3,
-                shadowRadius: 20,
+                shadowOpacity: 0.35,
+                shadowRadius: 24,
+                shadowOffset: { width: 6, height: 0 },
               },
               panelStyle,
             ]}
           >
-            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 6, gap: 8 }}>
-              <Text style={{ flex: 1, color: t.text, fontSize: 22, fontWeight: '700', letterSpacing: -0.4 }}>{title}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 18, paddingRight: 10, paddingBottom: 4, gap: 2 }}>
+              <Text style={{ flex: 1, color: t.text, fontSize: 19, fontWeight: '700', letterSpacing: -0.3 }}>{title}</Text>
               {right}
-              <IconBtn icon="close" size={18} color={t.muted} label="Fechar" onPress={onClose} />
+              <IconBtn icon="close" size={17} color={t.muted} label="Fechar" onPress={onClose} />
             </View>
             {children}
           </Animated.View>
@@ -220,41 +223,30 @@ export function ChatListSheet({
           setMenuFor(c);
         }}
         delayLongPress={320}
+        accessibilityHint="Segure para renomear, fixar, mover, arquivar ou apagar"
         style={({ pressed }) => [
           s.row,
-          {
-            backgroundColor: active ? t.accent + '18' : t.card,
-            borderColor: active ? t.accent + '55' : t.border,
-            opacity: pressed ? 0.78 : 1,
-          },
+          { backgroundColor: active ? t.accent + '1f' : pressed ? t.sunken : 'transparent' },
         ]}
       >
-        <View style={[s.rowIc, { backgroundColor: t.sunken }]}>
-          {c.running ? (
-            <ActivityIndicator size="small" color={t.accent} />
-          ) : c.pinned ? (
-            <NativeIcon sf="pin.fill" fallback="pin" size={14} color={t.accent} />
-          ) : ch === 'whatsapp' ? (
-            <NativeIcon sf="message.fill" fallback="logo-whatsapp" size={15} color="#25d366" />
-          ) : ch === 'telegram' ? (
-            <NativeIcon sf="paperplane.fill" fallback="paper-plane" size={14} color="#2aabee" />
-          ) : (
-            <NativeIcon sf="bubble.left" fallback="chatbubble-outline" size={15} color={t.muted} />
-          )}
-        </View>
         <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
           <View style={s.inline}>
+            {c.running ? (
+              <ActivityIndicator size="small" color={t.accent} style={{ transform: [{ scale: 0.7 }], width: 16, height: 16 }} />
+            ) : c.pinned ? (
+              <NativeIcon sf="pin.fill" fallback="pin" size={12} color={t.accent} />
+            ) : ch === 'whatsapp' ? (
+              <NativeIcon sf="message.fill" fallback="logo-whatsapp" size={12} color="#25d366" />
+            ) : ch === 'telegram' ? (
+              <NativeIcon sf="paperplane.fill" fallback="paper-plane" size={12} color="#2aabee" />
+            ) : null}
             <Text
-              style={[
-                s.title,
-                { color: active ? t.accent : t.text },
-                c.unread && !active && { fontWeight: '700' },
-              ]}
+              style={[s.title, { color: t.text }, (active || (c.unread && !active)) && { fontWeight: '700' }]}
               numberOfLines={1}
             >
               {c.title}
             </Text>
-            {isLiveSession(c) ? <Badge kind="ok">ao vivo</Badge> : null}
+            {isLiveSession(c) ? <View style={[s.dot, { backgroundColor: t.ok }]} accessibilityLabel="ao vivo" /> : null}
             {c.pendingPrompt ? (
               <View style={[s.dot, { backgroundColor: t.danger }]} />
             ) : c.unread && !active ? (
@@ -262,7 +254,7 @@ export function ChatListSheet({
             ) : null}
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <ProvIcon id={c.provider} size={12} />
+            <ProvIcon id={c.provider} size={11} />
             <Text style={[s.sub, { color: t.muted, flex: 1 }]} numberOfLines={1}>
               {p ? p.name + ' · ' : ''}
               {b ? b.name + ' · ' : ''}
@@ -270,16 +262,6 @@ export function ChatListSheet({
             </Text>
           </View>
         </View>
-        <IconBtn
-          icon="ellipsis-horizontal"
-          size={16}
-          color={t.muted}
-          label="Ações"
-          onPress={() => {
-            glassHaptic.light();
-            setMenuFor(c);
-          }}
-        />
       </Pressable>
     );
   };
@@ -292,6 +274,7 @@ export function ChatListSheet({
       right={
         <IconBtn
           icon="create-outline"
+          size={18}
           label="Nova conversa"
           color={t.accent}
           onPress={() => {
@@ -301,8 +284,8 @@ export function ChatListSheet({
         />
       }
     >
-      <View style={{ paddingHorizontal: 16, paddingTop: 6, gap: 8 }}>
-        <View style={[s.search, { backgroundColor: t.sunken }]}>
+      <View style={{ paddingTop: 4, gap: 8 }}>
+        <View style={[s.search, { backgroundColor: t.sunken, marginHorizontal: 14 }]}>
           <NativeIcon sf="magnifyingglass" fallback="search" size={15} color={t.muted} />
           <TextInput
             value={q}
@@ -310,11 +293,11 @@ export function ChatListSheet({
             placeholder="Buscar conversas"
             placeholderTextColor={t.muted}
             selectionColor={t.accent}
-            style={{ flex: 1, color: t.text, fontSize: 15, paddingVertical: 9 }}
+            style={{ flex: 1, color: t.text, fontSize: 14.5, paddingVertical: 7 }}
             clearButtonMode="while-editing"
           />
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingLeft: 14, paddingRight: 24 }}>
           {channels.length
             ? ['all', 'web', ...channels].map((c) => (
                 <Chip
@@ -349,7 +332,9 @@ export function ChatListSheet({
         data={list}
         keyExtractor={(c) => c.id}
         renderItem={renderRow}
-        contentContainerStyle={{ padding: 14, gap: 6, paddingBottom: 40 }}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 8, paddingBottom: Math.max(insets.bottom, 16) + 24 }}
+        ItemSeparatorComponent={() => <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.border, marginLeft: 12, marginRight: 4, opacity: 0.7 }} />}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={loading} onRefresh={onRefresh} tintColor={t.accent} />}
         ListEmptyComponent={
@@ -1395,17 +1380,15 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingVertical: 11,
+    paddingVertical: 9,
     paddingHorizontal: 12,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 12,
   },
-  rowIc: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  title: { fontSize: 15, fontWeight: '600', flexShrink: 1 },
-  sub: { fontSize: 12.5, lineHeight: 17 },
+  title: { fontSize: 15, fontWeight: '500', flexShrink: 1 },
+  sub: { fontSize: 12, lineHeight: 16 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, paddingHorizontal: 12 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, paddingHorizontal: 10 },
   botChip: {
     flexDirection: 'row',
     alignItems: 'center',

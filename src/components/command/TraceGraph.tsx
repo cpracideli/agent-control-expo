@@ -1,8 +1,14 @@
+/* eslint-disable react-hooks/immutability, react-hooks/refs -- shared values do Reanimated são mutados em worklets por design */
 // Grafo de execução (esquerda→direita) — porte do TraceGraph SVG de pages/TraceFlow.jsx.
 // Arestas em react-native-svg; nós como Views nativas posicionadas pelo mesmo layout determinístico
 // (computeGraphLayout). Pan = rolagem nos dois eixos; zoom pelos botões (−, +, ajustar, focar ao vivo).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Reanimated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import { useInTab } from '@/components/TabScreenWrap';
 import Svg, { Circle, Defs, Path, Pattern, Rect } from 'react-native-svg';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
@@ -14,6 +20,7 @@ import { BotMap, graphNodeTitle, spanDisplayName, spanNodeColor, stripEmoji } fr
 type Props = {
   detailId: string; spans: any[]; edges: any[]; botMap: BotMap; selectedSpanId: string | null;
   onSelectSpan: (id: string | null) => void; now: number; compact: boolean; onToggleCompact?: () => void; expandedKey?: string;
+  full?: boolean; onCloseFull?: () => void;
 };
 
 const MAX_SVG = 4096;
@@ -32,8 +39,15 @@ function Halo({ w, h, rx }: { w: number; h: number; rx: number }) {
   return <Animated.View pointerEvents="none" style={{ position: 'absolute', left: -4, top: -4, width: w + 8, height: h + 8, borderRadius: rx + 3, borderWidth: 2, borderColor: t.ok, opacity: a }} />;
 }
 
-export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpanId, onSelectSpan, now, compact, onToggleCompact, expandedKey = '' }: Props) {
+export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpanId, onSelectSpan, now, compact, onToggleCompact, expandedKey = '', full = false, onCloseFull }: Props) {
   const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const inTab = useInTab();
+  const { width: winW } = useWindowDimensions();
+  const [fullOpen, setFullOpen] = useState(false);
+  // Reserva espaço para o toolbar flutuante (topo) e para a barra de abas NativeTabs (base), para o último nó rolar acima dela.
+  const padT = full ? insets.top + 56 : 56;
+  const padB = full ? insets.bottom + 24 : (inTab && Platform.OS === 'ios' ? Math.max(insets.bottom, 84) + 24 : Math.max(insets.bottom, 0) + 24);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [k, setK] = useState(1);
   const vRef = useRef<any>(null);
@@ -49,7 +63,8 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
   const svgW = Math.max(1, rawEdgeW * edgeCapScale);
   const svgH = Math.max(1, rawEdgeH * edgeCapScale);
   const contentW = Math.max(box.w, rawEdgeW);
-  const contentH = Math.max(box.h, rawEdgeH);
+  const availH = Math.max(0, box.h - padT - padB);
+  const contentH = Math.max(availH, rawEdgeH);
   const offX = (contentW - rawEdgeW) / 2;
   const offY = (contentH - rawEdgeH) / 2;
 
@@ -57,13 +72,13 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
     if (!box.w || !layout.nodes.length) { setK(1); return; }
     const pad = 28;
     const sx = (box.w - pad * 2) / Math.max(1, layout.width);
-    const sy = (box.h - pad * 2) / Math.max(1, layout.height);
+    const sy = (availH - pad * 2) / Math.max(1, layout.height);
     // Igual ao painel (cabe inteiro); se ficaria ilegível, prioriza a largura e o resto rola.
     const both = Math.min(sx, sy);
     const fit = both >= 0.5 ? both : Math.min(sx, 0.75);
     setK(Math.max(0.2, Math.min(1.15, fit)));
     requestAnimationFrame(() => { hRef.current?.scrollTo({ x: 0, animated: false }); vRef.current?.scrollTo({ y: 0, animated: false }); });
-  }, [box.w, box.h, layout]);
+  }, [box.w, availH, layout]);
 
   const lastFit = useRef('');
   const fitKey = `${detailId}|${compact ? 1 : 0}|${expandedKey}|${box.w}x${box.h}`;
@@ -77,6 +92,49 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
     return undefined;
   }, [detailId, fitKey, layout.nodes.length, fitToView, box.w]);
 
+  // Pinça: preview 1:1 na UI thread (escala em torno do ponto focal); ao soltar vira k e a rolagem é reajustada.
+  const sc = useSharedValue(1);
+  const fx = useSharedValue(0);
+  const fy = useSharedValue(0);
+  const scX = useSharedValue(0);
+  const scY = useSharedValue(0);
+  const kSv = useSharedValue(1);
+  const cwSv = useSharedValue(0);
+  const chSv = useSharedValue(0);
+  useEffect(() => { kSv.value = k; }, [k, kSv]);
+  useEffect(() => { cwSv.value = contentW; chSv.value = contentH; }, [contentW, contentH, cwSv, chSv]);
+  const commitPinch = useCallback((s: number, focX: number, focY: number, ox: number, oy: number) => {
+    const nk = Math.max(0.15, Math.min(2.2, k * s));
+    const r = nk / k;
+    setK(nk);
+    requestAnimationFrame(() => {
+      hRef.current?.scrollTo({ x: Math.max(0, (ox + focX) * r - focX), animated: false });
+      vRef.current?.scrollTo({ y: Math.max(0, (oy + focY) * r - focY), animated: false });
+    });
+  }, [k]);
+  React.useLayoutEffect(() => { sc.value = 1; }, [k, sc]);
+  const pinch = useMemo(() => Gesture.Pinch()
+    .onStart((e) => {
+      fx.value = e.focalX; fy.value = e.focalY;
+      scheduleOnRN(haptic.light);
+    })
+    .onUpdate((e) => {
+      sc.value = Math.max(0.15 / kSv.value, Math.min(2.2 / kSv.value, e.scale));
+    })
+    .onEnd(() => {
+      const s = sc.value;
+      if (s !== 1) scheduleOnRN(commitPinch, s, fx.value, fy.value, scX.value, scY.value);
+    }), [commitPinch, sc, fx, fy, scX, scY, kSv]);
+  const pinchStyle = useAnimatedStyle(() => {
+    const px = fx.value + scX.value;
+    const py = fy.value + scY.value - padT;
+    return { transform: [
+      { translateX: (px - cwSv.value / 2) * (1 - sc.value) },
+      { translateY: (py - chSv.value / 2) * (1 - sc.value) },
+      { scale: sc.value },
+    ] };
+  });
+
   const zoom = (f: number) => setK((v) => Math.max(0.15, Math.min(2.2, v * f)));
 
   const focusRunning = () => {
@@ -85,12 +143,12 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
     const kk = Math.max(0.85, Math.min(1.2, k));
     setK(kk);
     const cW = Math.max(box.w, layout.width * kk);
-    const cH = Math.max(box.h, layout.height * kk);
+    const cH = Math.max(availH, layout.height * kk);
     const cx = (cW - layout.width * kk) / 2 + (n.x - layout.minX + n.w / 2) * kk;
     const cy = (cH - layout.height * kk) / 2 + (n.y - layout.minY + n.h / 2) * kk;
     requestAnimationFrame(() => {
       hRef.current?.scrollTo({ x: Math.max(0, cx - box.w / 2), animated: true });
-      vRef.current?.scrollTo({ y: Math.max(0, cy - box.h / 2), animated: true });
+      vRef.current?.scrollTo({ y: Math.max(0, cy - availH / 2), animated: true });
     });
   };
 
@@ -113,8 +171,12 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
           <Rect width="100%" height="100%" fill="url(#tr-dots)" />
         </Svg>
       ) : null}
-      <ScrollView ref={vRef} style={{ flex: 1 }} contentContainerStyle={{ minHeight: contentH }} nestedScrollEnabled>
-        <ScrollView ref={hRef} horizontal nestedScrollEnabled contentContainerStyle={{ minWidth: contentW }} showsHorizontalScrollIndicator={false}>
+      <GestureDetector gesture={pinch}>
+      <ScrollView ref={vRef} style={{ flex: 1 }} contentContainerStyle={{ minHeight: contentH, paddingTop: padT, paddingBottom: padB }} nestedScrollEnabled
+        scrollEventThrottle={16} onScroll={(e) => { scY.value = e.nativeEvent.contentOffset.y; }}>
+        <ScrollView ref={hRef} horizontal nestedScrollEnabled contentContainerStyle={{ minWidth: contentW }} showsHorizontalScrollIndicator={false}
+          scrollEventThrottle={16} onScroll={(e) => { scX.value = e.nativeEvent.contentOffset.x; }}>
+          <Reanimated.View style={pinchStyle}>
           <Pressable onPress={() => onSelectSpan(null)} style={{ width: contentW, height: contentH }}>
             <Svg
               width={svgW}
@@ -145,10 +207,12 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
               ))}
             </View>
           </Pressable>
+          </Reanimated.View>
         </ScrollView>
       </ScrollView>
+      </GestureDetector>
 
-      <GlassSurface style={s.controls}>
+      <GlassSurface style={[s.controls, { top: full ? insets.top + 8 : 10 }]}>
         {onToggleCompact ? (
           <Pressable
             onPress={() => {
@@ -165,7 +229,7 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
               color={compact ? t.accentText : t.text}
             />
             <Text style={{ color: compact ? t.accentText : t.text, fontSize: 12, fontWeight: '700' }}>
-              {compact ? 'Compacto' : 'Compactar'}
+              {winW >= 420 ? (compact ? 'Compacto' : 'Compactar') : ''}
             </Text>
           </Pressable>
         ) : null}
@@ -173,7 +237,18 @@ export default function TraceGraph({ detailId, spans, edges, botMap, selectedSpa
         <IconBtn icon="add" sf="plus" size={16} label="Ampliar zoom" onPress={() => zoom(1.25)} />
         <IconBtn icon="scan-outline" sf="viewfinder" size={16} label="Ajustar à tela" onPress={fitToView} />
         <IconBtn icon="locate-outline" sf="scope" size={16} label="Focar nó em execução" disabled={!hasRunning} onPress={focusRunning} />
+        <IconBtn icon={full ? 'close' : 'expand-outline'} sf={full ? 'xmark' : 'arrow.up.left.and.arrow.down.right'} size={16}
+          label={full ? 'Fechar tela cheia' : 'Tela cheia'} onPress={() => { haptic.light(); if (full) onCloseFull?.(); else setFullOpen(true); }} />
       </GlassSurface>
+      {!full && fullOpen ? (
+        <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={() => setFullOpen(false)} statusBarTranslucent>
+          <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.bg }}>
+            <TraceGraph detailId={detailId} spans={spans} edges={edges} botMap={botMap} selectedSpanId={selectedSpanId}
+              onSelectSpan={(id) => { if (id) setFullOpen(false); onSelectSpan(id); }} now={now} compact={compact} onToggleCompact={onToggleCompact} expandedKey={expandedKey}
+              full onCloseFull={() => setFullOpen(false)} />
+          </GestureHandlerRootView>
+        </Modal>
+      ) : null}
     </View>
   );
 }
