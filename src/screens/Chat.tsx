@@ -248,7 +248,7 @@ function ChatInner() {
   const [dismissedSug, setDismissedSug] = useState<string | null>(null);
 
   const tasksL = usePoll(current ? () => chatApi.tasks(current) : null, [current], 8000);
-  const runningTasks = (tasksL.data || []).filter((tk: any) => tk.status === 'running');
+  const runningTasks = (Array.isArray(tasksL.data) ? tasksL.data : []).filter((tk: any) => tk.status === 'running');
   const tracesL = usePoll(current ? () => chatApi.traces(current) : null, [current]);
   const traces = useMemo(
     () => (Array.isArray(tracesL.data?.traces) ? tracesL.data.traces : Array.isArray(tracesL.data) ? tracesL.data : []),
