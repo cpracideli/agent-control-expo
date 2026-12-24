@@ -4,7 +4,7 @@ import { api, del, get, getBaseUrl, patch, post, put } from '@/lib/api';
 const enc = encodeURIComponent;
 
 export type PageItem = {
-  id: string; title: string; description?: string; bot?: string; botName?: string; public?: boolean; shareToken?: string;
+  id: string; title: string; description?: string; chatId?: string; created?: string; bot?: string; botName?: string; public?: boolean; shareToken?: string;
   hasData?: boolean; updated?: string; revisions?: number; size?: number; history?: { at: string; title?: string; html?: string }[]; html?: string;
 };
 

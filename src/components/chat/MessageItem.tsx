@@ -7,6 +7,7 @@ import { provName } from '@/lib/chat/prov';
 import { speak, usePlayState } from '@/lib/chat/media';
 import { LinkedText } from '@/components/links/LinkedText';
 import { Md } from './Md';
+import { PageCards } from './PageCards';
 import { BotAvatar, CallSummaryCard, DelegationList, MessageFiles, ToolList, copyText } from './parts';
 import { PromptList } from './PromptCard';
 import { Badge, IconBtn, SmallBtn, useToast, type IconName } from './kit';
@@ -212,6 +213,7 @@ export const MessageItem = memo(function MessageItem({
             <LinkedText text={m.text} style={[s.userText, { color: t.bubbleInk }]} />
           </View>
         ) : null}
+        {m.text ? <PageCards text={m.text} chatId={chatId} /> : null}
         <View style={s.userMeta}>
           {m.injected ? (
             <View style={s.injectedRow}>
@@ -256,6 +258,7 @@ export const MessageItem = memo(function MessageItem({
         ) : m.text ? (
           <Md text={m.text} />
         ) : null}
+        {!card ? <PageCards text={m.text} chatId={chatId} at={m.at} ms={m.usage?.ms} /> : null}
         <View style={s.metaRow}>
           {bot && bot.id !== 'default' ? (
             <Text style={[s.meta, { color: t.muted }]}>{bot.name}</Text>

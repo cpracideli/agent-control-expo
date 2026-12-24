@@ -9,6 +9,8 @@ import { Directory, File as FsFile, Paths } from 'expo-file-system';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { authHeaders, getBaseUrl } from '@/lib/api';
+import { useLinks } from '@/components/links/useLinks';
+import { isHtml, isPdf, isTextLike } from '@/lib/artifacts/api';
 import { chatApi, fileUrl, mediaSource, type Bot, type ChatFile, type Delegation, type Tool } from '@/lib/chat/bridge';
 import { cycleRate, fmtClock, fmtSize, getRate, playUrl, seekTo, togglePause, usePlayState } from '@/lib/chat/media';
 import { Badge, IconBtn, SmallBtn, usePreStyle, useToast, type IconName } from './kit';
@@ -210,6 +212,7 @@ export function MessageFiles({
   const t = useTheme();
   const [view, setView] = useState('');
   const toast = useToast();
+  const { openFile, viewer } = useLinks();
   if (!files?.length) return null;
   return (
     <View style={{ gap: 6 }}>
@@ -254,7 +257,13 @@ export function MessageFiles({
           <Pressable
             key={f.file}
             style={[s.file, { backgroundColor: t.sunken, borderColor: t.border }]}
-            onPress={() => openRemoteFile(url, f.name).catch((e) => toast(e.message || 'Falha ao abrir', 'err'))}
+            onPress={() => {
+              // HTML, texto e PDF (só iOS) abrem dentro do app; o resto vai para o app do sistema.
+              const a = { name: f.file, origName: f.name || f.file, type };
+              if (isHtml(a) || isTextLike(a) || (isPdf(a) && Platform.OS === 'ios')) openFile(url, a.origName, type);
+              else openRemoteFile(url, f.name).catch((e) => toast(e.message || 'Falha ao abrir', 'err'));
+            }}
+            onLongPress={() => openRemoteFile(url, f.name).catch((e) => toast(e.message || 'Falha ao abrir', 'err'))}
           >
             <NativeIcon
               sf={isVideo ? 'video' : 'doc.text'}
@@ -275,6 +284,7 @@ export function MessageFiles({
         );
       })}
       {view ? <ImageViewer uri={view} onClose={() => setView('')} /> : null}
+      {viewer}
     </View>
   );
 }

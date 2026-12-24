@@ -7,7 +7,11 @@ import * as WebBrowser from 'expo-web-browser';
 import { useRouter } from 'expo-router';
 import ArtifactViewer from '@/components/artifacts/ArtifactViewer';
 import { haptic } from '@/components/glass';
+import PageViewer from '@/components/dashboards/PageViewer';
 import { authHeaders } from '@/lib/api';
+import { loadPages } from '@/lib/dashboards/pageIndex';
+import { pageIdOfLink } from '@/lib/dashboards/pageRefs';
+import type { PageItem } from '@/lib/dashboards/api';
 import { downloadUrl, type Artifact } from '@/lib/artifacts/api';
 import { useDock } from '@/lib/dock';
 import { isPanelUrl, resolveLink, type LinkTarget } from '@/lib/links';
@@ -22,17 +26,30 @@ export function useLinks() {
   const { dock } = useDock();
   const [view, setView] = useState<ViewTarget | null>(null);
   const [busy, setBusy] = useState('');
+  const [page, setPage] = useState<PageItem | null>(null);
 
   const open = useCallback(
     (raw: string, label?: string) => {
       const target = resolveLink(raw, label);
       if (!target) return;
       haptic.light();
-      if (target.kind === 'view') setView(target);
-      else if (target.kind === 'route') {
-        const href = hashToRoute(target.url, dock);
-        if (href) router.push(href);
-      } else if (target.kind === 'web') {
+      const fallback = () => {
+        if (target.kind === 'view') setView(target);
+        else if (target.kind === 'route') {
+          const href = hashToRoute(target.url, dock);
+          if (href) router.push(href);
+        }
+      };
+      // Link para uma Página nossa: abre em tela cheia com sessão e PageData (vale para as privadas).
+      const pageId = target.kind === 'view' || target.kind === 'route' ? pageIdOfLink(target.url) : '';
+      if (pageId) {
+        loadPages().then((all) => {
+          const found = all.find((p) => p.id === pageId);
+          if (found) setPage(found);
+          else fallback();
+        });
+      } else if (target.kind === 'view' || target.kind === 'route') fallback();
+      else if (target.kind === 'web') {
         WebBrowser.openBrowserAsync(target.url).catch(() => Linking.openURL(target.url).catch(() => fail()));
       } else Linking.openURL(target.url).catch(() => fail());
     },
@@ -88,8 +105,15 @@ export function useLinks() {
     }
   };
 
-  const viewer =
-    view && item ? (
+  /** Arquivo da conversa no visualizador interno. */
+  const openFile = useCallback((url: string, name: string, type: string) => {
+    haptic.light();
+    setView({ kind: 'view', url, name, type });
+  }, []);
+
+  const viewer = page ? (
+    <PageViewer page={page} onClose={() => setPage(null)} />
+  ) : view && item ? (
       <ArtifactViewer
         item={item}
         url={view.url}
@@ -100,5 +124,5 @@ export function useLinks() {
       />
     ) : null;
 
-  return { open, longPress, viewer };
+  return { open, openFile, longPress, viewer };
 }
