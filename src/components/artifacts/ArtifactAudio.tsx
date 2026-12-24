@@ -4,13 +4,11 @@ import { Pressable, Text, View } from 'react-native';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic } from '@/components/glass';
-import { authHeaders } from '@/lib/api';
-import { artifactFileUrl } from '@/lib/artifacts/api';
 import { mmss } from '@/lib/ops/util';
 
-export default function ArtifactAudio({ name, source, onClose }: { name: string; source?: { uri: string; headers?: Record<string, string> }; onClose: () => void }) {
+export default function ArtifactAudio({ source, onClose }: { source: { uri: string; headers?: Record<string, string> }; onClose: () => void }) {
   const t = useTheme();
-  const player = useAudioPlayer(source ?? { uri: artifactFileUrl(name), headers: authHeaders() });
+  const player = useAudioPlayer(source);
   const st = useAudioPlayerStatus(player);
   const started = useRef(false);
   const [playErr, setPlayErr] = useState('');

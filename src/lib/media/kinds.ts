@@ -48,12 +48,12 @@ export const isFileUrl = (url: string) => isPanelUrl(url) && /\/api\/bridge\/(we
 export const canonicalUrl = (url: string) =>
   isPanelUrl(url) ? url.replace('/api/bridge/artifacts/file/web-', '/api/bridge/web/files/web-') : url;
 
-/** O iOS não toca Ogg/Opus/WebM: a rota /web/files converte para AAC com ?as=m4a. */
-export function playableUrl(item: MediaItem, ios: boolean): { url: string; name: string } {
+/** O iOS não toca Ogg/Opus/WebM: a rota /web/files converte para AAC com ?as=m4a; fora dela não há conversão. */
+export function playableUrl(item: MediaItem, ios: boolean): { url: string; name: string; unsupported?: boolean } {
   const url = canonicalUrl(item.url);
-  const needs = /\.(ogg|oga|opus|webm)$/i.test(item.name) || /audio\/(ogg|opus|webm)/i.test(item.type || '');
+  const needs = /^(ogg|oga|opus|webm)$/.test(extOf(item.name) || extOf(url)) || /audio\/(ogg|opus|webm)/i.test(item.type || '');
   if (ios && needs && url.includes('/api/bridge/web/files/')) return { url: url.split('?')[0] + '?as=m4a', name: item.name.replace(/\.\w+$/, '') + '.m4a' };
-  return { url, name: item.name };
+  return { url, name: item.name, unsupported: ios && needs };
 }
 
 /** Fonte para Image/Video/Audio/WebView: o token só vai para a própria origem do painel. */

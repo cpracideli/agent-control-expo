@@ -14,7 +14,6 @@ import { artifactFileUrl, artifactsApi, downloadArtifact, fmtBytes, kindOf, type
 import { useNavigateScreen } from '@/lib/ops/nav';
 import { ago, useAction, useLoad } from '@/lib/ops/util';
 import { Empty, ErrorLine, IconBtn, MenuRow, Sheet, Skeleton, SmallBtn, ToastHost, confirmAsk, haptic, kitStyles, useOpsStyles, useToast } from '@/components/ops/kit';
-import ArtifactAudio from '@/components/artifacts/ArtifactAudio';
 import ArtifactViewer from '@/components/artifacts/ArtifactViewer';
 import AnnotateSheet from '@/components/artifacts/AnnotateSheet';
 import VideoPoster from '@/components/media/VideoPoster';
@@ -45,7 +44,6 @@ function Inner() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [viewing, setViewing] = useState<Artifact | null>(null);
   const [annotating, setAnnotating] = useState<Artifact | null>(null);
-  const [playing, setPlaying] = useState('');
   const [busy, run] = useAction(toast);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
@@ -81,7 +79,6 @@ function Inner() {
     const r = await run('d' + a.name, () => artifactsApi.remove(a.name), 'Removido');
     if (r !== undefined) {
       setViewing(null); // a galeria do visualizador ficaria com o arquivo apagado
-      if (playing === a.name) setPlaying('');
       arts.setData((cur) => (cur || []).filter((x) => x.name !== a.name));
       arts.reload();
     }
@@ -90,13 +87,6 @@ function Inner() {
     const f = await downloadArtifact(a);
     if (!(await Sharing.isAvailableAsync())) throw new Error('Compartilhamento indisponível neste dispositivo');
     await Sharing.shareAsync(f.uri, { dialogTitle: a.origName, mimeType: a.type || undefined });
-  });
-  const openWith = (a: Artifact) => run('open' + a.name, async () => {
-    const f = await downloadArtifact(a);
-    try { await f.preview(); } catch {
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri, { dialogTitle: a.origName, mimeType: a.type || undefined });
-      else throw new Error('Nenhum app disponível para abrir este arquivo');
-    }
   });
   // Ao navegar na galeria o visualizador devolve a URL da imagem: volta para o artefato salvo.
   const byRef = (a: Artifact) => allItems.find((x) => x.name === a.name || artifactFileUrl(x.name) === a.name) || a;
@@ -113,7 +103,7 @@ function Inner() {
   const renderItem = ({ item: a }: { item: Artifact }) => {
     const k = kindOf(a);
     const icon = k === 'image' ? 'image-outline' : k === 'audio' ? 'musical-notes-outline' : k === 'video' ? 'videocam-outline' : 'document-text-outline';
-    const sf = k === 'audio' && playing !== a.name ? 'play.fill' : k === 'image' ? 'photo' : k === 'audio' ? 'music.note' : k === 'video' ? 'video' : 'doc.text';
+    const sf = k === 'audio' ? 'play.fill' : k === 'image' ? 'photo' : k === 'video' ? 'video' : 'doc.text';
     return (
       <Card style={{ padding: 14, gap: 10 }}>
         {k === 'image' ? (
@@ -126,10 +116,9 @@ function Inner() {
             <VideoPoster url={artifactFileUrl(a.name)} name={a.origName} meta={fmtBytes(a.size)} onPress={() => { haptic('select'); setViewing(a); }} />
           </View>
         ) : null}
-        {k === 'audio' && playing === a.name ? <ArtifactAudio name={a.name} onClose={() => setPlaying('')} /> : null}
-        <Pressable style={kitStyles.row} onPress={() => { haptic('select'); if (k === 'audio') setPlaying(a.name); else setViewing(a); }}>
+        <Pressable style={kitStyles.row} onPress={() => { haptic('select'); setViewing(a); }}>
           <View style={s.ic}>
-            <NativeIcon sf={sf} fallback={k === 'audio' && playing !== a.name ? 'play' : icon} size={17} color={t.accent} weight="semibold" />
+            <NativeIcon sf={sf} fallback={k === 'audio' ? 'play' : icon} size={17} color={t.accent} weight="semibold" />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={s.title} numberOfLines={1}>{a.origName}</Text>
@@ -140,7 +129,7 @@ function Inner() {
           {a.chatId?.startsWith('web:') ? <SmallBtn icon="chatbubble-outline" sf="bubble.left" label="Ver conversa" onPress={() => openChat(a)} /> : null}
           <View style={{ flex: 1 }} />
           {k === 'image' ? <IconBtn icon="brush-outline" sf="pencil.tip" label="Anotar" color={t.muted} onPress={() => setAnnotating(a)} /> : null}
-          {k !== 'image' ? <IconBtn icon="eye-outline" sf="eye" label="Abrir" color={t.muted} onPress={() => (k === 'audio' ? openWith(a) : setViewing(a))} /> : null}
+          {k !== 'image' ? <IconBtn icon="eye-outline" sf="eye" label="Abrir" color={t.muted} onPress={() => setViewing(a)} /> : null}
           <IconBtn icon="share-outline" sf="square.and.arrow.up" label="Compartilhar / baixar" color={t.muted} disabled={busy === 'share' + a.name} onPress={() => share(a)} />
           <IconBtn icon="trash-outline" sf="trash" label="Remover" color={t.danger} disabled={busy === 'd' + a.name} onPress={() => remove(a)} />
         </View>

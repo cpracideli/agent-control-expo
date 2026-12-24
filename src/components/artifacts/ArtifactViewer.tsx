@@ -255,16 +255,19 @@ function AudioStage({ item, onClose, actions }: { item: MediaItem; onClose: () =
   const t = useTheme();
   const play = playableUrl(item, Platform.OS === 'ios');
   // Fora de /web/files (sem Range) o player usa a cópia local.
-  const local = play.url.includes('/api/bridge/artifacts/file/');
+  const local = !play.unsupported && play.url.includes('/api/bridge/artifacts/file/');
   const dl = useLocalFile(play.url, play.name, local);
   const source = local ? (dl.file ? { uri: dl.file.uri } : null) : sourceFor(play.url);
+  if (play.unsupported) {
+    return <Notice sf="waveform" icon="musical-notes-outline" title={item.name} text="O iPhone não toca este formato (Ogg/WebM) aqui. Compartilhe com um app que o reproduza." actions={[actions[1], actions[0]]} />;
+  }
   return (
     <View style={{ flex: 1, justifyContent: 'center', gap: 16, padding: 20 }}>
       <View style={{ alignItems: 'center', gap: 10 }}>
         <NativeIcon sf="waveform" fallback="musical-notes-outline" size={56} color={t.accent} />
         <Text style={{ color: t.text, fontWeight: '700', fontSize: 16, textAlign: 'center' }} numberOfLines={3}>{item.name}</Text>
       </View>
-      {source ? <ArtifactAudio name={item.name} source={source} onClose={onClose} /> : dl.error ? <View style={{ height: 220 }}><Notice sf="exclamationmark.circle" icon="alert-circle-outline" text={dl.error} actions={actions} /></View> : <View style={{ height: 60 }}><Busy /></View>}
+      {source ? <ArtifactAudio source={source} onClose={onClose} /> : dl.error ? <View style={{ height: 220 }}><Notice sf="exclamationmark.circle" icon="alert-circle-outline" text={dl.error} actions={actions} /></View> : <View style={{ height: 60 }}><Busy /></View>}
     </View>
   );
 }
