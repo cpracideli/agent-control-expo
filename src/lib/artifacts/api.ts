@@ -44,12 +44,15 @@ export function fmtBytes(bytes?: number) {
   return (Math.round((n / (1024 * 1024 * 1024)) * 100) / 100).toLocaleString('pt-BR') + ' GB';
 }
 
-// Baixa o artefato (com o cookie de sessão) para o cache local e devolve o arquivo.
-export async function downloadArtifact(a: Artifact): Promise<FsFile> {
+// Baixa uma URL para o cache local e devolve o arquivo.
+export async function downloadUrl(url: string, name: string, headers: Record<string, string>, key = String(Date.now())): Promise<FsFile> {
   const dir = new Directory(Paths.cache, 'artifacts');
   try { dir.create({ idempotent: true, intermediates: true }); } catch { /* já existe */ }
-  const safe = (a.origName || a.name).replace(/[^\w.\-() ]+/g, '_').slice(-120) || 'arquivo';
-  const dest = new FsFile(dir, a.name.replace(/[^\w.\-]+/g, '_').slice(0, 40) + '-' + safe);
+  const safe = (name || 'arquivo').replace(/[^\w.\-() ]+/g, '_').slice(-120) || 'arquivo';
+  const dest = new FsFile(dir, key.replace(/[^\w.\-]+/g, '_').slice(0, 40) + '-' + safe);
   if (dest.exists) return dest;
-  return FsFile.downloadFileAsync(artifactFileUrl(a.name), dest, { headers: authHeaders(), idempotent: true });
+  return FsFile.downloadFileAsync(url, dest, { headers, idempotent: true });
 }
+
+// Baixa o artefato (com o cookie de sessão).
+export const downloadArtifact = (a: Artifact) => downloadUrl(artifactFileUrl(a.name), a.origName || a.name, authHeaders(), a.name);

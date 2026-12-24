@@ -20,12 +20,15 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
 import { authHeaders } from '@/lib/api';
+import { isPanelUrl } from '@/lib/links';
 import { artifactFileUrl, fmtBytes, isHtml, isPdf, isTextLike, kindOf, type Artifact } from '@/lib/artifacts/api';
 import { IconBtn, SmallBtn, useOpsStyles } from '@/components/ops/kit';
 
-export default function ArtifactViewer({ item, busy, onClose, onShare, onOpenWith, onAnnotate, onDelete }: {
+export default function ArtifactViewer({ item, url: linkUrl, busy, onClose, onShare, onOpenWith, onAnnotate, onDelete }: {
   item: Artifact | null; busy?: string; onClose: () => void; onShare: (a: Artifact) => void; onOpenWith: (a: Artifact) => void;
-  onAnnotate: (a: Artifact) => void; onDelete: (a: Artifact) => void;
+  onAnnotate?: (a: Artifact) => void; onDelete?: (a: Artifact) => void;
+  /** Endereço aberto a partir de um link (em vez de um artefato salvo). */
+  url?: string;
 }) {
   const t = useTheme();
   const ops = useOpsStyles();
@@ -151,7 +154,9 @@ export default function ArtifactViewer({ item, busy, onClose, onShare, onOpenWit
 
   if (!item) return null;
   const k = kindOf(item);
-  const url = artifactFileUrl(item.name);
+  const url = linkUrl || artifactFileUrl(item.name);
+  // O token só vai para a própria origem do painel.
+  const headers: Record<string, string> = !linkUrl || isPanelUrl(linkUrl) ? authHeaders() : {};
   const urlPrefix = url.split('?')[0];
   // WebView renderiza HTML/texto em ambas as plataformas; PDF só no iOS (Android WebView não tem leitor de PDF).
   const inWeb = k === 'doc' && (isHtml(item) || isTextLike(item) || (isPdf(item) && Platform.OS === 'ios'));
@@ -168,19 +173,19 @@ export default function ArtifactViewer({ item, busy, onClose, onShare, onOpenWit
                 <IconBtn icon="close" sf="xmark" label="Fechar" onPress={requestClose} />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }} numberOfLines={1}>{item.origName}</Text>
-                  <Text style={ops.muted} numberOfLines={1}>{[item.type, fmtBytes(item.size)].filter(Boolean).join(' · ')}</Text>
+                  <Text style={ops.muted} numberOfLines={1}>{[item.type, item.size != null ? fmtBytes(item.size) : ''].filter(Boolean).join(' · ')}</Text>
                 </View>
-                {k === 'image' ? <IconBtn icon="brush-outline" sf="pencil.tip" label="Anotar" onPress={() => onAnnotate(item)} /> : null}
+                {k === 'image' && onAnnotate ? <IconBtn icon="brush-outline" sf="pencil.tip" label="Anotar" onPress={() => onAnnotate(item)} /> : null}
                 <IconBtn icon="open-outline" sf="arrow.up.forward.app" label="Abrir com…" disabled={busy === 'open' + item.name} onPress={() => onOpenWith(item)} />
                 <IconBtn icon="share-outline" sf="square.and.arrow.up" label="Compartilhar / baixar" disabled={busy === 'share' + item.name} onPress={() => onShare(item)} />
-                <IconBtn icon="trash-outline" sf="trash" color={t.danger} label="Remover" onPress={() => onDelete(item)} />
+                {onDelete ? <IconBtn icon="trash-outline" sf="trash" color={t.danger} label="Remover" onPress={() => onDelete(item)} /> : null}
               </GlassSurface>
             </View>
           </GestureDetector>
           {k === 'image' ? (
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center' }}
               maximumZoomScale={5} minimumZoomScale={1} centerContent bouncesZoom showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}>
-              <Image source={{ uri: url, headers: authHeaders() }} style={{ width, height: height - insets.top - Math.min(insets.bottom, 34) - 72 }} contentFit="contain"
+              <Image source={{ uri: url, headers }} style={{ width, height: height - insets.top - Math.min(insets.bottom, 34) - 72 }} contentFit="contain"
                 onLoadEnd={() => setLoadedKey(itemKey)} transition={150} accessibilityLabel={item.origName} />
               {loading ? <ActivityIndicator color={t.accent} style={{ position: 'absolute' }} /> : null}
             </ScrollView>
@@ -203,11 +208,12 @@ export default function ArtifactViewer({ item, busy, onClose, onShare, onOpenWit
             ) : (
               <WebView
                 key={item.name + '#' + webNonce}
-                source={{ uri: url, headers: authHeaders() }}
+                source={{ uri: url, headers }}
                 originWhitelist={['*']}
                 style={{ flex: 1, backgroundColor: '#ffffff' }}
                 startInLoadingState
                 javaScriptEnabled={isHtml(item)}
+                domStorageEnabled
                 setSupportMultipleWindows={false}
                 onError={(e) => setWebErrState({ key: itemKey, msg: e.nativeEvent.description || 'Falha ao carregar o arquivo.' })}
                 onHttpError={(e) => {

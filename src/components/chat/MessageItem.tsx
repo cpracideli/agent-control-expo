@@ -5,6 +5,7 @@ import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import type { Bot, Message } from '@/lib/chat/bridge';
 import { provName } from '@/lib/chat/prov';
 import { speak, usePlayState } from '@/lib/chat/media';
+import { LinkedText } from '@/components/links/LinkedText';
 import { Md } from './Md';
 import { BotAvatar, CallSummaryCard, DelegationList, MessageFiles, ToolList, copyText } from './parts';
 import { PromptList } from './PromptCard';
@@ -208,7 +209,7 @@ export const MessageItem = memo(function MessageItem({
         />
         {m.text ? (
           <View style={[s.userBubble, { backgroundColor: t.bubble }]}>
-            <Text style={[s.userText, { color: t.bubbleInk }]}>{m.text}</Text>
+            <LinkedText text={m.text} style={[s.userText, { color: t.bubbleInk }]} />
           </View>
         ) : null}
         <View style={s.userMeta}>
