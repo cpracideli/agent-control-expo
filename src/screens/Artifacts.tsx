@@ -17,6 +17,7 @@ import { Empty, ErrorLine, IconBtn, MenuRow, Sheet, Skeleton, SmallBtn, ToastHos
 import ArtifactAudio from '@/components/artifacts/ArtifactAudio';
 import ArtifactViewer from '@/components/artifacts/ArtifactViewer';
 import AnnotateSheet from '@/components/artifacts/AnnotateSheet';
+import VideoPoster from '@/components/media/VideoPoster';
 
 export default function ArtifactsScreen() {
   return <ToastHost><Inner /></ToastHost>;
@@ -25,6 +26,7 @@ export default function ArtifactsScreen() {
 const FILTER_OPTIONS = [
   { value: 'all', label: 'Todos' },
   { value: 'image', label: 'Imagens' },
+  { value: 'video', label: 'Vídeos' },
   { value: 'audio', label: 'Áudios' },
   { value: 'doc', label: 'Arquivos' },
 ];
@@ -78,7 +80,7 @@ function Inner() {
     if (!(await confirmAsk(`Apagar o arquivo "${a.origName}"?`, '', 'Remover'))) return;
     const r = await run('d' + a.name, () => artifactsApi.remove(a.name), 'Removido');
     if (r !== undefined) {
-      if (viewing?.name === a.name) setViewing(null);
+      setViewing(null); // a galeria do visualizador ficaria com o arquivo apagado
       if (playing === a.name) setPlaying('');
       arts.setData((cur) => (cur || []).filter((x) => x.name !== a.name));
       arts.reload();
@@ -96,6 +98,8 @@ function Inner() {
       else throw new Error('Nenhum app disponível para abrir este arquivo');
     }
   });
+  // Ao navegar na galeria o visualizador devolve a URL da imagem: volta para o artefato salvo.
+  const byRef = (a: Artifact) => allItems.find((x) => x.name === a.name || artifactFileUrl(x.name) === a.name) || a;
   const openChat = (a: Artifact) => navigateScreen('chat', { chat: String(a.chatId || '').slice(4) });
   const annotate = (a: Artifact) => {
     setViewing(null);
@@ -108,14 +112,19 @@ function Inner() {
 
   const renderItem = ({ item: a }: { item: Artifact }) => {
     const k = kindOf(a);
-    const icon = k === 'image' ? 'image-outline' : k === 'audio' ? 'musical-notes-outline' : 'document-text-outline';
-    const sf = k === 'audio' && playing !== a.name ? 'play.fill' : k === 'image' ? 'photo' : k === 'audio' ? 'music.note' : 'doc.text';
+    const icon = k === 'image' ? 'image-outline' : k === 'audio' ? 'musical-notes-outline' : k === 'video' ? 'videocam-outline' : 'document-text-outline';
+    const sf = k === 'audio' && playing !== a.name ? 'play.fill' : k === 'image' ? 'photo' : k === 'audio' ? 'music.note' : k === 'video' ? 'video' : 'doc.text';
     return (
       <Card style={{ padding: 14, gap: 10 }}>
         {k === 'image' ? (
           <Pressable onPress={() => { haptic('select'); setViewing(a); }} accessibilityLabel={'Ver ' + a.origName}>
             <Image source={{ uri: artifactFileUrl(a.name), headers: authHeaders() }} style={s.thumb} contentFit="cover" transition={120} recyclingKey={a.name} />
           </Pressable>
+        ) : null}
+        {k === 'video' ? (
+          <View style={{ alignItems: 'center' }}>
+            <VideoPoster url={artifactFileUrl(a.name)} name={a.origName} meta={fmtBytes(a.size)} onPress={() => { haptic('select'); setViewing(a); }} />
+          </View>
         ) : null}
         {k === 'audio' && playing === a.name ? <ArtifactAudio name={a.name} onClose={() => setPlaying('')} /> : null}
         <Pressable style={kitStyles.row} onPress={() => { haptic('select'); if (k === 'audio') setPlaying(a.name); else setViewing(a); }}>
@@ -195,8 +204,9 @@ function Inner() {
       </Sheet>
 
       {viewing ? (
-        <ArtifactViewer key={viewing.name} item={viewing} busy={busy} onClose={() => setViewing(null)} onShare={share} onOpenWith={openWith}
-          onAnnotate={annotate} onDelete={(a) => { haptic('medium'); remove(a); }} />
+        <ArtifactViewer key={viewing.name} item={viewing} onClose={() => setViewing(null)}
+          gallery={list.filter((a) => kindOf(a) === 'image').map((a) => ({ url: artifactFileUrl(a.name), name: a.origName, type: a.type, size: a.size }))}
+          onAnnotate={(a) => annotate(byRef(a))} onDelete={(a) => { haptic('medium'); remove(byRef(a)); }} />
       ) : null}
       {annotating ? <AnnotateSheet item={annotating} onClose={() => setAnnotating(null)} /> : null}
     </View>

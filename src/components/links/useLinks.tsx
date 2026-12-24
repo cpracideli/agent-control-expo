@@ -2,22 +2,24 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Alert, Linking, Platform, Share } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import * as Sharing from 'expo-sharing';
 import * as WebBrowser from 'expo-web-browser';
 import { useRouter } from 'expo-router';
 import ArtifactViewer from '@/components/artifacts/ArtifactViewer';
 import { haptic } from '@/components/glass';
+import { useGallery } from '@/components/media/gallery';
+import { mediaKind } from '@/lib/media/kinds';
 import PageViewer from '@/components/dashboards/PageViewer';
-import { authHeaders } from '@/lib/api';
 import { loadPages } from '@/lib/dashboards/pageIndex';
 import { pageIdOfLink } from '@/lib/dashboards/pageRefs';
 import type { PageItem } from '@/lib/dashboards/api';
-import { downloadUrl, type Artifact } from '@/lib/artifacts/api';
+import { type Artifact } from '@/lib/artifacts/api';
 import { useDock } from '@/lib/dock';
-import { isPanelUrl, resolveLink, type LinkTarget } from '@/lib/links';
+import { resolveLink, type LinkTarget } from '@/lib/links';
 import { hashToRoute } from '@/lib/ops/nav';
 
 type ViewTarget = Extract<LinkTarget, { kind: 'view' }>;
+
+const isMediaLink = (url: string) => ['image', 'video', 'audio', 'pdf'].includes(mediaKind(url.replace(/^https?:\/\/[^/]+/i, '')));
 
 const fail = (msg = 'Não foi possível abrir o link') => Alert.alert(msg);
 
@@ -25,7 +27,6 @@ export function useLinks() {
   const router = useRouter();
   const { dock } = useDock();
   const [view, setView] = useState<ViewTarget | null>(null);
-  const [busy, setBusy] = useState('');
   const [page, setPage] = useState<PageItem | null>(null);
 
   const open = useCallback(
@@ -49,7 +50,11 @@ export function useLinks() {
           else fallback();
         });
       } else if (target.kind === 'view' || target.kind === 'route') fallback();
-      else if (target.kind === 'web') {
+      else if (target.kind === 'web' && isMediaLink(target.url)) {
+        // Mídia externa abre no visualizador (sem o token do painel).
+        const file = target.url.split(/[?#]/)[0].split('/').pop() || 'arquivo';
+        setView({ kind: 'view', url: target.url, name: file, type: '' });
+      } else if (target.kind === 'web') {
         WebBrowser.openBrowserAsync(target.url).catch(() => Linking.openURL(target.url).catch(() => fail()));
       } else Linking.openURL(target.url).catch(() => fail());
     },
@@ -75,35 +80,7 @@ export function useLinks() {
     () => (view ? { name: view.url, origName: view.name, type: view.type } : null),
     [view],
   );
-
-  // Páginas compartilham o endereço; arquivos são baixados (com a sessão, se forem do painel).
-  const withFile = async (a: Artifact, preview: boolean) => {
-    if (!view) return;
-    setBusy((preview ? 'open' : 'share') + a.name);
-    try {
-      if (/\/p\/[^/]+\/[^/]+/.test(view.url)) {
-        if (preview) await WebBrowser.openBrowserAsync(view.url);
-        else await Share.share(Platform.OS === 'ios' ? { url: view.url } : { message: view.url });
-        return;
-      }
-      if (Platform.OS === 'web') {
-        globalThis.open?.(view.url, '_blank');
-        return;
-      }
-      const f = await downloadUrl(view.url, view.name, isPanelUrl(view.url) ? authHeaders() : {});
-      if (preview) {
-        try {
-          await f.preview();
-          return;
-        } catch {}
-      }
-      await Sharing.shareAsync(f.uri, { dialogTitle: view.name });
-    } catch (e: any) {
-      fail(e?.message || 'Falha ao abrir o arquivo');
-    } finally {
-      setBusy('');
-    }
-  };
+  const gallery = useGallery();
 
   /** Arquivo da conversa no visualizador interno. */
   const openFile = useCallback((url: string, name: string, type: string) => {
@@ -114,15 +91,8 @@ export function useLinks() {
   const viewer = page ? (
     <PageViewer page={page} onClose={() => setPage(null)} />
   ) : view && item ? (
-      <ArtifactViewer
-        item={item}
-        url={view.url}
-        busy={busy}
-        onClose={() => setView(null)}
-        onShare={(a) => withFile(a, false)}
-        onOpenWith={(a) => withFile(a, true)}
-      />
-    ) : null;
+    <ArtifactViewer item={item} url={view.url} gallery={gallery()} onClose={() => setView(null)} />
+  ) : null;
 
   return { open, openFile, longPress, viewer };
 }

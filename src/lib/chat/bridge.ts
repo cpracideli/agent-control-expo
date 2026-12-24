@@ -1,5 +1,6 @@
 // Endpoints usados pela tela de Chat (equivalentes a `bridge.*` em agent-control-panel/src/api.js).
-import { api, authHeaders, del, get, getBaseUrl, patch, post, put } from '@/lib/api';
+import { api, del, get, getBaseUrl, patch, post, put } from '@/lib/api';
+import { sourceFor } from '@/lib/media/kinds';
 
 const wid = (id: string) => id.replace(/^web:/, '');
 const enc = encodeURIComponent;
@@ -70,4 +71,5 @@ export const chatApi = {
 // URLs absolutas + headers de sessão (imagens/áudio/arquivos e SSE precisam do cookie).
 export const fileUrl = (file: string) => getBaseUrl() + '/api/bridge/web/files/' + enc(file);
 export const eventsUrl = (id: string) => getBaseUrl() + '/api/bridge/web/' + wid(id) + '/events';
-export const mediaSource = (uri: string) => ({ uri, headers: authHeaders() });
+// O token só vai para a origem do painel (avatar/imagem externos vão sem header).
+export const mediaSource = (uri: string) => sourceFor(uri);

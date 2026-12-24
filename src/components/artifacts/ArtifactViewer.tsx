@@ -1,9 +1,7 @@
-// Visualizador em tela cheia de um artefato: imagem com zoom, HTML/texto/PDF em WebView (com sessão) e demais arquivos via
-// "Abrir com…" (Quick Look / intent do sistema) ou compartilhar. Equivale ao imageLink/docLink do viewer.jsx do web.
+// Visualizador de mídia em tela cheia: imagens (zoom e galeria), vídeo, áudio, PDF/Office, HTML, texto/markdown/CSV
+// e, no resto, "Abrir com…" (Quick Look) ou compartilhar/salvar.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { Image } from 'expo-image';
-import { WebView } from 'react-native-webview';
+import { Alert, Modal, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
@@ -19,29 +17,42 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '@/constants/theme';
 import { GlassSurface, NativeIcon, haptic } from '@/components/glass';
-import { authHeaders } from '@/lib/api';
-import { isPanelUrl } from '@/lib/links';
-import { artifactFileUrl, fmtBytes, isHtml, isPdf, isTextLike, kindOf, type Artifact } from '@/lib/artifacts/api';
-import { IconBtn, SmallBtn, useOpsStyles } from '@/components/ops/kit';
+import { artifactFileUrl, fmtBytes, type Artifact } from '@/lib/artifacts/api';
+import { IconBtn, useOpsStyles } from '@/components/ops/kit';
+import { canonicalUrl, mediaKind, playableUrl, sourceFor, type MediaItem } from '@/lib/media/kinds';
+import { errorText, previewMedia, shareMedia, useLocalFile } from '@/lib/media/local';
+import { Busy, Notice, type Action } from '@/components/media/common';
+import DocStage from '@/components/media/DocStage';
+import ImagePager from '@/components/media/ImagePager';
+import TextStage from '@/components/media/TextStage';
+import VideoStage from '@/components/media/VideoStage';
+import ArtifactAudio from './ArtifactAudio';
 
-export default function ArtifactViewer({ item, url: linkUrl, busy, onClose, onShare, onOpenWith, onAnnotate, onDelete }: {
-  item: Artifact | null; busy?: string; onClose: () => void; onShare: (a: Artifact) => void; onOpenWith: (a: Artifact) => void;
+export default function ArtifactViewer({ item, url: linkUrl, gallery, onClose, onAnnotate, onDelete }: {
+  item: Artifact | null; onClose: () => void;
   onAnnotate?: (a: Artifact) => void; onDelete?: (a: Artifact) => void;
-  /** Endereço aberto a partir de um link (em vez de um artefato salvo). */
+  /** Endereço aberto a partir de um link ou anexo (em vez de um artefato salvo). */
   url?: string;
+  /** Imagens navegáveis (a aberta precisa estar entre elas). */
+  gallery?: MediaItem[];
 }) {
   const t = useTheme();
   const ops = useOpsStyles();
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const itemKey = item?.name || '';
-  const [loadedKey, setLoadedKey] = useState('');
-  const [webErrState, setWebErrState] = useState<{ key: string; msg: string }>({ key: '', msg: '' });
-  const [webNonce, setWebNonce] = useState(0);
-
-  const loading = Boolean(itemKey) && loadedKey !== itemKey;
-  const webErr = webErrState.key === itemKey ? webErrState.msg : '';
+  const first = useMemo<MediaItem>(
+    () => ({ url: linkUrl || artifactFileUrl(item?.name || ''), name: item?.origName || '', type: item?.type, size: item?.size, voice: item?.voice }),
+    [item, linkUrl],
+  );
+  const [images] = useState<MediaItem[]>(() => {
+    const at = (gallery || []).findIndex((g) => canonicalUrl(g.url) === canonicalUrl(first.url));
+    return at < 0 ? [first] : gallery!;
+  });
+  const [index, setIndex] = useState(() => Math.max(0, images.findIndex((g) => canonicalUrl(g.url) === canonicalUrl(first.url))));
+  const [chrome, setChrome] = useState(true);
+  const [busy, setBusy] = useState('');
   const offscreenY = Math.max(height, 640);
 
   const translateY = useSharedValue(offscreenY);
@@ -65,6 +76,19 @@ export default function ArtifactViewer({ item, url: linkUrl, busy, onClose, onSh
   const finishClose = useCallback(() => {
     onClose();
   }, [onClose]);
+
+  const dismissImage = useCallback(
+    (velocity: number) => {
+      closing.set(true);
+      haptic.light();
+      translateY.set(
+        withSpring(offscreenY, { velocity: Math.max(velocity, 800), damping: 30, stiffness: 320, mass: 0.75, overshootClamping: true }, (finished) => {
+          if (finished) scheduleOnRN(finishClose);
+        }),
+      );
+    },
+    [closing, finishClose, offscreenY, translateY],
+  );
 
   const dismissWithHaptic = useCallback(() => {
     haptic.light();
@@ -153,14 +177,34 @@ export default function ArtifactViewer({ item, url: linkUrl, busy, onClose, onSh
   }));
 
   if (!item) return null;
-  const k = kindOf(item);
-  const url = linkUrl || artifactFileUrl(item.name);
-  // O token só vai para a própria origem do painel.
-  const headers: Record<string, string> = !linkUrl || isPanelUrl(linkUrl) ? authHeaders() : {};
-  const urlPrefix = url.split('?')[0];
-  // WebView renderiza HTML/texto em ambas as plataformas; PDF só no iOS (Android WebView não tem leitor de PDF).
-  const inWeb = k === 'doc' && (isHtml(item) || isTextLike(item) || (isPdf(item) && Platform.OS === 'ios'));
-  const rootBg = k === 'image' ? '#000000' : t.bg;
+  const image = mediaKind(first.name, first.type, first.voice) === 'image';
+  const current = image ? images[index] || first : first;
+  const kind = mediaKind(current.name, current.type, current.voice);
+  const source = canonicalUrl(current.url);
+  const isPage = /\/p\/[^/]+\/[^/]+/.test(current.url);
+  const act = async (what: 'share' | 'open') => {
+    setBusy(what);
+    try {
+      await (what === 'open' ? previewMedia : shareMedia)(source, current.name, kind === 'other' ? undefined : current.type);
+    } catch (e: any) {
+      Alert.alert('Falha no arquivo', errorText(e));
+    } finally {
+      setBusy('');
+    }
+  };
+  const fileActions: Action[] = [
+    { label: 'Abrir com…', icon: 'open-outline', sf: 'arrow.up.forward.app', onPress: () => act('open') },
+    { label: 'Compartilhar / salvar', icon: 'share-outline', sf: 'square.and.arrow.up', onPress: () => act('share') },
+  ];
+  // Artefato salvo (para anotar/apagar) correspondente à imagem em foco.
+  const saved: Artifact = current === first ? item : { name: current.url, origName: current.name, type: current.type };
+  const dark = kind === 'image' || kind === 'video';
+  const rootBg = dark ? '#000000' : t.bg;
+  const subtitle = [
+    images.length > 1 && image ? `${index + 1} de ${images.length}` : '',
+    current.name.includes('.') ? current.name.split('.').pop()!.toUpperCase() : '',
+    current.size ? fmtBytes(current.size) : '',
+  ].filter(Boolean).join(' · ');
 
   return (
     <Modal visible transparent animationType="none" onRequestClose={requestClose} statusBarTranslucent>
@@ -168,85 +212,59 @@ export default function ArtifactViewer({ item, url: linkUrl, busy, onClose, onSh
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.45)' }, scrimAnimStyle]} />
         <Animated.View style={[{ flex: 1, backgroundColor: rootBg, paddingTop: insets.top }, modalAnimStyle]}>
           <GestureDetector gesture={headerSwipe}>
-            <View collapsable={false} style={{ paddingHorizontal: 10, paddingVertical: 6 }}>
+            <View collapsable={false} pointerEvents={chrome ? 'auto' : 'none'} style={{ paddingHorizontal: 10, paddingVertical: 6, opacity: chrome ? 1 : 0 }}>
               <GlassSurface style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999 }}>
                 <IconBtn icon="close" sf="xmark" label="Fechar" onPress={requestClose} />
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }} numberOfLines={1}>{item.origName}</Text>
-                  <Text style={ops.muted} numberOfLines={1}>{[item.type, item.size != null ? fmtBytes(item.size) : ''].filter(Boolean).join(' · ')}</Text>
+                  <Text style={{ color: t.text, fontWeight: '700', fontSize: 15 }} numberOfLines={1}>{current.name}</Text>
+                  {subtitle ? <Text style={ops.muted} numberOfLines={1}>{subtitle}</Text> : null}
                 </View>
-                {k === 'image' && onAnnotate ? <IconBtn icon="brush-outline" sf="pencil.tip" label="Anotar" onPress={() => onAnnotate(item)} /> : null}
-                <IconBtn icon="open-outline" sf="arrow.up.forward.app" label="Abrir com…" disabled={busy === 'open' + item.name} onPress={() => onOpenWith(item)} />
-                <IconBtn icon="share-outline" sf="square.and.arrow.up" label="Compartilhar / baixar" disabled={busy === 'share' + item.name} onPress={() => onShare(item)} />
-                {onDelete ? <IconBtn icon="trash-outline" sf="trash" color={t.danger} label="Remover" onPress={() => onDelete(item)} /> : null}
+                {kind === 'image' && onAnnotate ? <IconBtn icon="brush-outline" sf="pencil.tip" label="Anotar" onPress={() => onAnnotate(saved)} /> : null}
+                {!isPage ? (
+                  <>
+                    <IconBtn icon="open-outline" sf="arrow.up.forward.app" label="Abrir com…" disabled={busy === 'open'} onPress={() => act('open')} />
+                    <IconBtn icon="share-outline" sf="square.and.arrow.up" label="Compartilhar / salvar" disabled={busy === 'share'} onPress={() => act('share')} />
+                  </>
+                ) : null}
+                {onDelete ? <IconBtn icon="trash-outline" sf="trash" color={t.danger} label="Remover" onPress={() => onDelete(saved)} /> : null}
               </GlassSurface>
             </View>
           </GestureDetector>
-          {k === 'image' ? (
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center' }}
-              maximumZoomScale={5} minimumZoomScale={1} centerContent bouncesZoom showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}>
-              <Image source={{ uri: url, headers }} style={{ width, height: height - insets.top - Math.min(insets.bottom, 34) - 72 }} contentFit="contain"
-                onLoadEnd={() => setLoadedKey(itemKey)} transition={150} accessibilityLabel={item.origName} />
-              {loading ? <ActivityIndicator color={t.accent} style={{ position: 'absolute' }} /> : null}
-            </ScrollView>
-          ) : inWeb ? (
-            webErr ? (
-              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, backgroundColor: t.bg }}>
-                <NativeIcon sf="exclamationmark.circle" fallback="alert-circle-outline" size={40} color={t.danger} />
-                <Text style={{ color: t.danger, textAlign: 'center', fontWeight: '500' }}>{webErr}</Text>
-                <SmallBtn
-                  variant="primary"
-                  icon="refresh"
-                  sf="arrow.clockwise"
-                  label="Tentar de novo"
-                  onPress={() => {
-                    setWebErrState({ key: '', msg: '' });
-                    setWebNonce((n) => n + 1);
-                  }}
-                />
-              </View>
-            ) : (
-              <WebView
-                key={item.name + '#' + webNonce}
-                source={{ uri: url, headers }}
-                originWhitelist={['*']}
-                style={{ flex: 1, backgroundColor: '#ffffff' }}
-                startInLoadingState
-                javaScriptEnabled={isHtml(item)}
-                domStorageEnabled
-                setSupportMultipleWindows={false}
-                onError={(e) => setWebErrState({ key: itemKey, msg: e.nativeEvent.description || 'Falha ao carregar o arquivo.' })}
-                onHttpError={(e) => {
-                  if (e.nativeEvent.url?.startsWith(urlPrefix)) {
-                    setWebErrState({
-                      key: itemKey,
-                      msg: e.nativeEvent.statusCode === 401 ? 'Sessão expirada — entre de novo.' : `Arquivo indisponível (HTTP ${e.nativeEvent.statusCode}).`,
-                    });
-                  }
-                }}
-                onShouldStartLoadWithRequest={(r) => {
-                  if (r.url.startsWith(urlPrefix) || r.url === 'about:blank' || r.url.startsWith('data:') || r.url.startsWith('blob:')) return true;
-                  if ((r as any).isTopFrame === false) return true;
-                  if (/^(https?|mailto|tel):/i.test(r.url)) {
-                    Linking.openURL(r.url).catch(() => {});
-                    return false;
-                  }
-                  return false;
-                }}
-              />
-            )
+          {kind === 'image' ? (
+            <ImagePager items={images} index={index} onIndex={setIndex} onTap={() => setChrome((v) => !v)} onDismiss={dismissImage} dismissY={translateY} errorActions={fileActions} />
+          ) : kind === 'video' ? (
+            <VideoStage key={source} item={current} errorActions={fileActions} />
+          ) : kind === 'audio' ? (
+            <AudioStage item={current} onClose={requestClose} actions={fileActions} />
+          ) : kind === 'pdf' || kind === 'office' || kind === 'html' ? (
+            <DocStage item={current} kind={kind} errorActions={fileActions} />
+          ) : kind === 'markdown' || kind === 'csv' || kind === 'text' ? (
+            <TextStage item={current} kind={kind} errorActions={fileActions} />
           ) : (
-            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, backgroundColor: t.bg }}>
-              <NativeIcon sf={k === 'audio' ? 'music.note' : 'doc.text'} fallback={k === 'audio' ? 'musical-notes-outline' : 'document-text-outline'} size={48} color={t.muted} />
-              <Text style={{ color: t.text, fontWeight: '700', fontSize: 16, textAlign: 'center' }}>{item.origName}</Text>
-              <Text style={[ops.muted, { textAlign: 'center' }]}>Este tipo de arquivo abre no app do sistema.</Text>
-              <SmallBtn variant="primary" icon="open-outline" sf="arrow.up.forward.app" label="Abrir com…" busy={busy === 'open' + item.name} onPress={() => onOpenWith(item)} />
-              <SmallBtn icon="share-outline" sf="square.and.arrow.up" label="Compartilhar / salvar" busy={busy === 'share' + item.name} onPress={() => onShare(item)} />
-            </View>
+            <Notice sf="doc" icon="document-outline" title={current.name} text="Sem prévia aqui. Abra com o sistema ou salve o arquivo." actions={fileActions} />
           )}
+          {busy ? <View pointerEvents="none" style={{ position: 'absolute', alignSelf: 'center', top: '45%', height: 80, width: 80, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.6)' }}><Busy dark /></View> : null}
           <View style={{ height: Math.min(insets.bottom, 20), backgroundColor: rootBg }} />
         </Animated.View>
       </GestureHandlerRootView>
     </Modal>
+  );
+}
+
+function AudioStage({ item, onClose, actions }: { item: MediaItem; onClose: () => void; actions: Action[] }) {
+  const t = useTheme();
+  const play = playableUrl(item, Platform.OS === 'ios');
+  // Fora de /web/files (sem Range) o player usa a cópia local.
+  const local = play.url.includes('/api/bridge/artifacts/file/');
+  const dl = useLocalFile(play.url, play.name, local);
+  const source = local ? (dl.file ? { uri: dl.file.uri } : null) : sourceFor(play.url);
+  return (
+    <View style={{ flex: 1, justifyContent: 'center', gap: 16, padding: 20 }}>
+      <View style={{ alignItems: 'center', gap: 10 }}>
+        <NativeIcon sf="waveform" fallback="musical-notes-outline" size={56} color={t.accent} />
+        <Text style={{ color: t.text, fontWeight: '700', fontSize: 16, textAlign: 'center' }} numberOfLines={3}>{item.name}</Text>
+      </View>
+      {source ? <ArtifactAudio name={item.name} source={source} onClose={onClose} /> : dl.error ? <View style={{ height: 220 }}><Notice sf="exclamationmark.circle" icon="alert-circle-outline" text={dl.error} actions={actions} /></View> : <View style={{ height: 60 }}><Busy /></View>}
+    </View>
   );
 }

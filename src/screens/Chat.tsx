@@ -4,6 +4,8 @@
 // /auto, @menções e /skills, fork, correção de comportamento, captura (ticket/memória/rascunho), tarefas paralelas,
 // checkpoints, projetos, sessões WhatsApp/Telegram vinculadas e limites de provedor.
 import { PulseDot } from '@/components/motion';
+import { GalleryContext } from '@/components/media/gallery';
+import { conversationImages } from '@/lib/media/gallery';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -633,6 +635,13 @@ function ChatInner() {
   }, [shown]);
 
   const reversed = useMemo(() => [...shown].reverse(), [shown]);
+
+  // Imagens da conversa para o visualizador (getter estável, sem re-renderizar as mensagens).
+  const messagesRef = useRef(messages);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+  const gallery = useCallback(() => conversationImages(messagesRef.current), []);
   // Mensagens que já existiam ao abrir a conversa não animam; só as que chegam depois.
   const knownMsgs = useRef<{ ready: boolean; ids: Set<string> }>({ ready: false, ids: new Set() });
   useEffect(() => {
@@ -1442,51 +1451,53 @@ function ChatInner() {
           {!messages.length && !live ? (
             emptyState
           ) : (
-            <FlatList
-              ref={listRef}
-              data={reversed}
-              inverted
-              keyExtractor={(m) => m.id}
-              renderItem={({ item }) => {
-                const fresh = knownMsgs.current.ready && !knownMsgs.current.ids.has(item.id);
-                return (
-                <Animated.View entering={fresh && !reducedMotion ? enterSoftInverted : undefined}>
-                <MessageItem
-                  m={item}
-                  chatId={current || ''}
-                  bot={botsById[item.bot || info?.bot || 'default'] || activeBot}
-                  botsById={botsById}
-                  traceId={item.role === 'assistant' ? matchTrace(item, traces) : ''}
-                  retryText={retryTexts[item.id] ?? null}
-                  actions={actions}
-                />
-                </Animated.View>
-                );
-              }}
-              ListHeaderComponent={listHeader}
-              ListFooterComponent={
-                msgSearch && !shown.length ? (
-                  <Text style={[s.muted, { color: t.muted, textAlign: 'center', marginVertical: 24 }]}>
-                    Nada encontrado.
-                  </Text>
-                ) : undefined
-              }
-              contentContainerStyle={{
-                paddingHorizontal: 14,
-                paddingTop: bottomInsetPad + 10,
-                paddingBottom: topInsetPad + 10,
-              }}
-              contentInsetAdjustmentBehavior="never"
-              automaticallyAdjustContentInsets={false}
-              keyboardDismissMode="interactive"
-              keyboardShouldPersistTaps="handled"
-              onScroll={onListScroll}
-              scrollEventThrottle={64}
-              initialNumToRender={14}
-              maxToRenderPerBatch={10}
-              windowSize={11}
-              removeClippedSubviews={Platform.OS === 'android'}
-            />
+            <GalleryContext.Provider value={gallery}>
+              <FlatList
+                ref={listRef}
+                data={reversed}
+                inverted
+                keyExtractor={(m) => m.id}
+                renderItem={({ item }) => {
+                  const fresh = knownMsgs.current.ready && !knownMsgs.current.ids.has(item.id);
+                  return (
+                  <Animated.View entering={fresh && !reducedMotion ? enterSoftInverted : undefined}>
+                  <MessageItem
+                    m={item}
+                    chatId={current || ''}
+                    bot={botsById[item.bot || info?.bot || 'default'] || activeBot}
+                    botsById={botsById}
+                    traceId={item.role === 'assistant' ? matchTrace(item, traces) : ''}
+                    retryText={retryTexts[item.id] ?? null}
+                    actions={actions}
+                  />
+                  </Animated.View>
+                  );
+                }}
+                ListHeaderComponent={listHeader}
+                ListFooterComponent={
+                  msgSearch && !shown.length ? (
+                    <Text style={[s.muted, { color: t.muted, textAlign: 'center', marginVertical: 24 }]}>
+                      Nada encontrado.
+                    </Text>
+                  ) : undefined
+                }
+                contentContainerStyle={{
+                  paddingHorizontal: 14,
+                  paddingTop: bottomInsetPad + 10,
+                  paddingBottom: topInsetPad + 10,
+                }}
+                contentInsetAdjustmentBehavior="never"
+                automaticallyAdjustContentInsets={false}
+                keyboardDismissMode="interactive"
+                keyboardShouldPersistTaps="handled"
+                onScroll={onListScroll}
+                scrollEventThrottle={64}
+                initialNumToRender={14}
+                maxToRenderPerBatch={10}
+                windowSize={11}
+                removeClippedSubviews={Platform.OS === 'android'}
+              />
+            </GalleryContext.Provider>
           )}
         </View>
       </GestureDetector>

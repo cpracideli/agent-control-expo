@@ -1,16 +1,15 @@
 // Partes de mensagem: avatar do bot, anexos (imagem/áudio/vídeo/arquivo), ferramentas, delegações e resumo de ligação.
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SwipeDownDismiss } from '@/components/SwipeDownDismiss';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
-import * as Sharing from 'expo-sharing';
-import { Directory, File as FsFile, Paths } from 'expo-file-system';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import { authHeaders, getBaseUrl } from '@/lib/api';
 import { useLinks } from '@/components/links/useLinks';
-import { isHtml, isPdf, isTextLike } from '@/lib/artifacts/api';
+import VideoPoster from '@/components/media/VideoPoster';
+import { extOf, mediaKind, type MediaKind } from '@/lib/media/kinds';
+import { errorText, shareMedia } from '@/lib/media/local';
 import { chatApi, fileUrl, mediaSource, type Bot, type ChatFile, type Delegation, type Tool } from '@/lib/chat/bridge';
 import { cycleRate, fmtClock, fmtSize, getRate, playUrl, seekTo, togglePause, usePlayState } from '@/lib/chat/media';
 import { Badge, IconBtn, SmallBtn, usePreStyle, useToast, type IconName } from './kit';
@@ -61,34 +60,6 @@ export function copyText(text: string, toast: (t: string) => void) {
       toast('Copiado');
     })
     .catch(() => {});
-}
-
-// Baixa o arquivo (com authHeaders) e abre a folha de compartilhamento do sistema.
-export async function openRemoteFile(url: string, name: string) {
-  if (Platform.OS === 'web') {
-    globalThis.open?.(url, '_blank');
-    return;
-  }
-  const dir = new Directory(Paths.cache, 'chat-files');
-  try {
-    dir.create({ idempotent: true, intermediates: true });
-  } catch {}
-  const safe = (name || 'arquivo').replace(/[^\w.\-]+/g, '_');
-  const dest = new FsFile(dir, Date.now() + '-' + safe);
-  const f = await FsFile.downloadFileAsync(url, dest, { headers: authHeaders(), idempotent: true });
-  if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri, { dialogTitle: name });
-}
-
-function ImageViewer({ uri, onClose }: { uri: string; onClose: () => void }) {
-  return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <SwipeDownDismiss onClose={onClose} style={{ backgroundColor: 'rgba(0,0,0,0.94)' }}>
-        <Pressable style={{ flex: 1, justifyContent: 'center' }} onPress={onClose}>
-          <Image source={mediaSource(uri)} style={{ width: '100%', height: '80%' }} contentFit="contain" />
-        </Pressable>
-      </SwipeDownDismiss>
-    </Modal>
-  );
 }
 
 function VoiceNote({
@@ -194,6 +165,16 @@ function VoiceNote({
   );
 }
 
+const FILE_ICONS: Partial<Record<MediaKind, [any, any]>> = {
+  pdf: ['doc.richtext', 'document-outline'],
+  csv: ['tablecells', 'grid-outline'],
+  html: ['globe', 'globe-outline'],
+  text: ['doc.plaintext', 'document-text-outline'],
+  markdown: ['doc.plaintext', 'document-text-outline'],
+  office: ['doc.text', 'document-text-outline'],
+  other: ['doc', 'document-outline'],
+};
+
 export function MessageFiles({
   files,
   transcript,
@@ -210,7 +191,6 @@ export function MessageFiles({
   msgId: string;
 }) {
   const t = useTheme();
-  const [view, setView] = useState('');
   const toast = useToast();
   const { openFile, viewer } = useLinks();
   if (!files?.length) return null;
@@ -219,23 +199,20 @@ export function MessageFiles({
       {files.map((f) => {
         const url = fileUrl(f.file);
         const type = f.type || '';
-        if (type.startsWith('image/')) {
+        const kind = mediaKind(f.name || f.file, type, f.voice);
+        const open = () => openFile(url, f.name || f.file, type);
+        const share = () => shareMedia(url, f.name || f.file, type).catch((e) => toast(errorText(e), 'err'));
+        if (kind === 'image') {
           return (
-            <Pressable
-              key={f.file}
-              onPress={() => setView(url)}
-              onLongPress={() => openRemoteFile(url, f.name).catch((e) => toast(e.message, 'err'))}
-            >
-              <Image
-                source={mediaSource(url)}
-                style={[s.img, { backgroundColor: t.sunken }]}
-                contentFit="cover"
-                transition={150}
-              />
+            <Pressable key={f.file} onPress={open} onLongPress={share} accessibilityLabel={'Ver ' + f.name}>
+              <Image source={mediaSource(url)} style={[s.img, { backgroundColor: t.sunken }]} contentFit="cover" transition={150} />
             </Pressable>
           );
         }
-        if (type.startsWith('audio/') || f.voice) {
+        if (kind === 'video') {
+          return <VideoPoster key={f.file} url={url} name={f.name || f.file} meta={f.size ? fmtSize(f.size) : ''} onPress={open} onLongPress={share} />;
+        }
+        if (kind === 'audio') {
           const needsM4a =
             /\.(ogg|oga|opus|webm)$/i.test(f.name || '') || /audio\/(ogg|opus|webm)/i.test(type);
           const playable = needsM4a && Platform.OS !== 'android' ? url + '?as=m4a' : url;
@@ -251,23 +228,13 @@ export function MessageFiles({
             />
           );
         }
-        const ext = (/\.([a-z0-9]{1,5})$/i.exec(f.name || '') || [])[1];
-        const isVideo = type.startsWith('video/');
+        const ext = extOf(f.name);
+        const icon = FILE_ICONS[kind] || FILE_ICONS.other!;
         return (
-          <Pressable
-            key={f.file}
-            style={[s.file, { backgroundColor: t.sunken, borderColor: t.border }]}
-            onPress={() => {
-              // HTML, texto e PDF (só iOS) abrem dentro do app; o resto vai para o app do sistema.
-              const a = { name: f.file, origName: f.name || f.file, type };
-              if (isHtml(a) || isTextLike(a) || (isPdf(a) && Platform.OS === 'ios')) openFile(url, a.origName, type);
-              else openRemoteFile(url, f.name).catch((e) => toast(e.message || 'Falha ao abrir', 'err'));
-            }}
-            onLongPress={() => openRemoteFile(url, f.name).catch((e) => toast(e.message || 'Falha ao abrir', 'err'))}
-          >
+          <Pressable key={f.file} style={[s.file, { backgroundColor: t.sunken, borderColor: t.border }]} onPress={open} onLongPress={share}>
             <NativeIcon
-              sf={isVideo ? 'video' : 'doc.text'}
-              fallback={isVideo ? 'videocam-outline' : 'document-text-outline'}
+              sf={icon[0]}
+              fallback={icon[1]}
               size={20}
               color={t.accent}
             />
@@ -279,11 +246,10 @@ export function MessageFiles({
                 {[ext && ext.toUpperCase(), f.size ? fmtSize(f.size) : ''].filter(Boolean).join(' · ')}
               </Text>
             </View>
-            <NativeIcon sf="arrow.down.circle" fallback="download-outline" size={18} color={t.muted} />
+            <NativeIcon sf="chevron.right" fallback="chevron-forward" size={14} color={t.muted} />
           </Pressable>
         );
       })}
-      {view ? <ImageViewer uri={view} onClose={() => setView('')} /> : null}
       {viewer}
     </View>
   );
