@@ -5,7 +5,7 @@ import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
-import { authHeaders, getBaseUrl } from '@/lib/api';
+import { getBaseUrl } from '@/lib/api';
 import { useLinks } from '@/components/links/useLinks';
 import VideoPoster from '@/components/media/VideoPoster';
 import { extOf, mediaKind, type MediaKind } from '@/lib/media/kinds';
