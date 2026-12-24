@@ -31,7 +31,7 @@ function Inner() {
   const ops = useOpsStyles();
   const toast = useToast();
   const router = useRouter();
-  const params = useLocalSearchParams<{ new?: string }>();
+  const params = useLocalSearchParams<{ new?: string; id?: string }>();
   const sch = useLoad(() => schedApi.list(), [], 30000);
   const chats = useLoad(() => botsApi.chats(), []);
   const bots = useLoad(() => botsApi.bots(), []);
@@ -60,6 +60,19 @@ function Inner() {
     });
     return () => cancelAnimationFrame(raf);
   }, [params.new]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Deep link #/schedules?id=ID ("Abrir rotina e log" do semáforo): abre as execuções da rotina.
+  useEffect(() => {
+    const id = params.id ? String(params.id) : '';
+    if (!id || !Array.isArray(sch.data)) return;
+    const found = sch.data.find((x: any) => x.id === id);
+    const raf = requestAnimationFrame(() => {
+      router.setParams({ id: '' } as any);
+      if (found) setRunsOf(found);
+      else toast('Rotina não encontrada (pode ter sido apagada).', 'err');
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [params.id, sch.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const all = Array.isArray(sch.data) ? sch.data : [];
   const list = all.filter((x) => filter === 'all' || (filter === 'paused' ? x.paused : !x.paused));
