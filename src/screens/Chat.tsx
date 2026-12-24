@@ -51,7 +51,7 @@ import { Composer, type ComposerHandle, type PendingFile, type VoiceClip } from 
 import { newLive, reconcileLive, type Live } from '@/lib/chat/liveRun';
 import { LiveRun, MessageItem, type MenuItem, type MsgActions } from '@/components/chat/MessageItem';
 import { BotAvatar } from '@/components/chat/parts';
-import { VoiceCall } from '@/components/voice/VoiceCall';
+import { useVoiceCallChat, voiceCall } from '@/lib/voice/callStore';
 import { Badge, IconBtn, ToastHost, confirmAsk, useToast } from '@/components/chat/kit';
 import {
   ActionMenu,
@@ -292,8 +292,8 @@ function ChatInner() {
     setVoiceModeState(on);
     if (!on) stopAudio();
   };
-  // Ligação com o bot (tela cheia); guarda a conversa em que começou.
-  const [callChat, setCallChat] = useState<string | null>(null);
+  // Ligação com o bot: vive em VoiceCallHost (raiz do app) e guarda a conversa em que começou.
+  const callChat = useVoiceCallChat();
   const callRef = useRef(false);
   useEffect(() => {
     callRef.current = Boolean(callChat);
@@ -779,6 +779,10 @@ function ChatInner() {
 
   const startCall = async () => {
     glassHaptic.medium();
+    if (callChat) {
+      voiceCall.minimize(false);
+      return;
+    }
     Keyboard.dismiss();
     stopAudio();
     try {
@@ -791,7 +795,7 @@ function ChatInner() {
         chats.reload();
       }
       speakRef.current.lastVoice = false;
-      setCallChat(id);
+      voiceCall.start({ chatId: id, bot: activeBot, messages: current === id ? messages : [] });
     } catch (e: any) {
       toast(e.message, 'err');
     }
@@ -802,6 +806,14 @@ function ChatInner() {
     const r = formatResetInfo(blocked.resetsAt, Date.now());
     return 'Limite de uso do provedor atingido' + (r?.countdown ? ` (libera em ${r.countdown})` : '') + '.';
   };
+
+  const callTool = live?.tools.length ? String(live.tools[live.tools.length - 1].name) : '';
+  useEffect(() => {
+    voiceCall.setBlockedCheck(callBlocked);
+  });
+  useEffect(() => {
+    if (callChat && callChat === current) voiceCall.feed({ bot: activeBot, messages, toolName: callTool });
+  }, [callChat, current, activeBot, messages, callTool]);
 
   const change = async (b: any) => {
     if (!current) return;
@@ -1724,16 +1736,6 @@ function ChatInner() {
         </Animated.View>
       </GestureDetector>
       </Animated.View>
-      {callChat ? (
-        <VoiceCall
-          chatId={callChat}
-          bot={activeBot}
-          messages={messages}
-          toolName={live?.tools.length ? live.tools[live.tools.length - 1].name : ''}
-          checkBlocked={callBlocked}
-          onClose={() => setCallChat(null)}
-        />
-      ) : null}
       <ModelPickerSheet
         visible={showModel}
         chat={info}

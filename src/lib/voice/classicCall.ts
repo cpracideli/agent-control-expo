@@ -35,6 +35,8 @@ export class ClassicCall {
   private muted = false;
   /** Cada turno/escuta novo invalida os anteriores. */
   private seq = 0;
+  /** Respostas já tratadas: minimizada, a ligação pode ficar com o histórico do Chat desatualizado. */
+  private known = new Set<string>();
   private recording = false;
   /** Enviando, pensando ou falando. */
   private busy = false;
@@ -163,7 +165,7 @@ export class ClassicCall {
     }
     this.busy = true;
     try {
-      const seen = new Set(this.o.getMessages().map((m) => m.id));
+      const seen = new Set([...this.known, ...this.o.getMessages().map((m) => m.id)]);
       const files: any[] = [];
       if (uri) {
         const webm = Platform.OS === 'web';
@@ -182,6 +184,7 @@ export class ClassicCall {
       const scan = (list: Message[]) => {
         for (const m of list) {
           if (seen.has(m.id)) continue;
+          this.known.add(m.id);
           if (m.role === 'user' && m.transcript && !heard && uri) {
             heard = true;
             this.o.onLine('user', m.transcript);

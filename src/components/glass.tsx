@@ -31,6 +31,8 @@ export type GlassSurfaceProps = ViewProps & {
   tintColor?: string;
   fallbackBg?: string;
   noBorder?: boolean;
+  /** Força claro/escuro (telas sempre escuras, como a ligação). */
+  colorScheme?: 'light' | 'dark';
   children?: React.ReactNode;
 };
 
@@ -40,6 +42,7 @@ export function GlassSurface({
   tintColor,
   fallbackBg,
   noBorder = false,
+  colorScheme,
   style,
   children,
   ...rest
@@ -52,7 +55,7 @@ export function GlassSurface({
         glassEffectStyle={glassEffectStyle}
         isInteractive={isInteractive}
         tintColor={tintColor}
-        colorScheme={t.isDark ? 'dark' : 'light'}
+        colorScheme={colorScheme ?? (t.isDark ? 'dark' : 'light')}
         style={style}
         {...rest}
       >

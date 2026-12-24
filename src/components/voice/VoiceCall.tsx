@@ -1,34 +1,28 @@
-// Ligação com o bot da conversa atual (equivale ao LiveVoiceCallModal do painel), em tela cheia estilo FaceTime.
+// Ligação com o bot (equivale ao LiveVoiceCallModal do painel), em tela cheia ou minimizada numa cápsula.
+// Fica na raiz do app: o motor não pode ser desmontado nem sair da janela ao minimizar ou trocar de aba, por isso a
+// WebView mora FORA do Modal e o Modal é `overFullScreen` (o `fullScreen` do iOS tira da janela o que está atrás).
 // - Tempo real: Gemini Live full-duplex via LiveEngine (WebView oculta).
 // - Por turno: ClassicCall (grava → bot responde → TTS), usado se o tempo real falhar ou por escolha.
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, KeyboardAvoidingView, Linking, Modal, Platform, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { Image } from 'expo-image';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
-import Animated, {
-  cancelAnimation,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-  type SharedValue,
-} from 'react-native-reanimated';
+import { useSharedValue, withTiming } from 'react-native-reanimated';
 import type { SFSymbol } from 'sf-symbols-typescript';
-import { NativeIcon, haptic, type IoniconsName } from '@/components/glass';
+import { GlassSurface, NativeIcon, haptic, type IoniconsName } from '@/components/glass';
 import { PressableScale } from '@/components/motion';
-import { BotAvatar, absUrl } from '@/components/chat/parts';
-import { chatApi, mediaSource, type Bot, type Message } from '@/lib/chat/bridge';
+import { chatApi, type Bot, type Message } from '@/lib/chat/bridge';
 import { stopAudio } from '@/lib/chat/media';
+import { useVoiceCall, voiceCall } from '@/lib/voice/callStore';
 import { ClassicCall } from '@/lib/voice/classicCall';
 import { voiceWsUrl, type CallState, type EngineEvent } from '@/lib/voice/engineHtml';
+import { CallBubble } from './CallBubble';
+import { CallClock } from './CallClock';
+import { CallBackdrop, CallOrb, RED, Transcript, moodColor, type Levels, type Line } from './CallVisuals';
 import { LiveEngine, type LiveEngineHandle } from './LiveEngine';
 
-type Line = { id: number; role: 'user' | 'assistant'; text: string; final: boolean };
 type Props = {
   chatId: string;
   bot?: Bot;
@@ -40,16 +34,24 @@ type Props = {
 };
 
 const READY_TIMEOUT_MS = 20000;
-const RED = '#ff453a';
 
-export function VoiceCall(p: Props) {
+export function VoiceCallHost() {
+  const call = useVoiceCall();
+  useEffect(() => () => voiceCall.end(), []); // saiu da área logada
+  if (!call) return null;
   return (
-    <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={p.onClose}>
-      <SafeAreaProvider>
-        <StatusBar style="light" />
-        <CallRoot {...p} />
-      </SafeAreaProvider>
-    </Modal>
+    <>
+      <CallWindow />
+      <CallRoot
+      key={call.chatId}
+      chatId={call.chatId}
+      bot={call.bot}
+      messages={call.messages}
+      toolName={call.toolName}
+      checkBlocked={voiceCall.checkBlocked}
+      onClose={voiceCall.end}
+    />
+    </>
   );
 }
 
@@ -58,7 +60,9 @@ function CallRoot(p: Props) {
   const [capable, setCapable] = useState(false);
   const [note, setNote] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const level = useSharedValue(0);
+  const mic = useSharedValue(0);
+  const botLevel = useSharedValue(0);
+  const levels = useMemo<Levels>(() => ({ mic, bot: botLevel }), [mic, botLevel]);
 
   // Tela acesa durante a ligação: com ela bloqueada o iOS corta o microfone.
   useEffect(() => {
@@ -102,19 +106,19 @@ function CallRoot(p: Props) {
 
   if (mode === 'realtime') {
     return (
-      <RealtimeCall key={attempt} {...p} level={level} onClose={hangup} toClassic={toClassic} onRetry={() => setAttempt((n) => n + 1)} />
+      <RealtimeCall key={attempt} {...p} levels={levels} onClose={hangup} toClassic={toClassic} onRetry={() => setAttempt((n) => n + 1)} />
     );
   }
   if (mode === 'classic') {
     return (
-      <TurnCall {...p} level={level} note={note} onClose={hangup} toRealtime={capable ? () => { setNote(''); setMode('realtime'); } : undefined} />
+      <TurnCall {...p} levels={levels} note={note} onClose={hangup} toRealtime={capable ? () => { setNote(''); setMode('realtime'); } : undefined} />
     );
   }
   const denied = mode === 'denied';
   return (
     <CallScreen
       bot={p.bot}
-      level={level}
+      levels={levels}
       state={denied ? 'error' : 'connecting'}
       status={denied ? 'Microfone bloqueado' : 'Chamando…'}
       sub={denied ? 'Libere o microfone para este app nos Ajustes e ligue de novo.' : ''}
@@ -126,8 +130,8 @@ function CallRoot(p: Props) {
 }
 
 // ---------- tempo real ----------
-function RealtimeCall({ chatId, bot, level, onClose, toClassic, onRetry }: Props & {
-  level: SharedValue<number>; toClassic: (reason: string) => void; onRetry: () => void;
+function RealtimeCall({ chatId, bot, levels, onClose, toClassic, onRetry }: Props & {
+  levels: Levels; toClassic: (reason: string) => void; onRetry: () => void;
 }) {
   const engine = useRef<LiveEngineHandle>(null);
   const [state, setState] = useState<CallState>('connecting');
@@ -140,6 +144,8 @@ function RealtimeCall({ chatId, bot, level, onClose, toClassic, onRetry }: Props
   const [lines, setLines] = useState<Line[]>([]);
   const seq = useRef(0);
   const speaking = useRef(false);
+  const mutedRef = useRef(false);
+  useEffect(() => { mutedRef.current = muted; }, [muted]);
 
   useEffect(() => {
     if (started || state === 'error') return;
@@ -170,7 +176,8 @@ function RealtimeCall({ chatId, bot, level, onClose, toClassic, onRetry }: Props
         setState(e.state);
         break;
       case 'level':
-        level.set(withTiming(speaking.current ? e.output : e.input, { duration: 70 }));
+        levels.mic.set(withTiming(mutedRef.current ? 0 : e.input, { duration: 70 }));
+        levels.bot.set(withTiming(speaking.current ? e.output : 0, { duration: 70 }));
         break;
       case 'ready':
         setErr('');
@@ -218,11 +225,12 @@ function RealtimeCall({ chatId, bot, level, onClose, toClassic, onRetry }: Props
     <>
       <CallScreen
         bot={bot}
-        level={level}
+        levels={levels}
         state={running || recon ? 'thinking' : state}
         status={status}
         started={started}
-        sub={running ? tool?.detail || '' : state === 'speaking' ? 'Fale a qualquer momento para interromper' : voice ? 'Tempo real · voz ' + voice : ''}
+        mode={voice ? 'Tempo real · ' + voice : 'Tempo real'}
+        sub={running ? tool?.detail || '' : state === 'speaking' ? 'Fale a qualquer momento para interromper' : ''}
         err={err}
         lines={lines}
         chips={[
@@ -253,8 +261,8 @@ function RealtimeCall({ chatId, bot, level, onClose, toClassic, onRetry }: Props
   );
 }
 
-type Transcript = Extract<EngineEvent, { type: 'transcript' }>;
-function mergeTranscript(prev: Line[], e: Transcript, nextId: () => number): Line[] {
+type TranscriptEvent = Extract<EngineEvent, { type: 'transcript' }>;
+function mergeTranscript(prev: Line[], e: TranscriptEvent, nextId: () => number): Line[] {
   const last = prev[prev.length - 1];
   const open = last && last.role === e.role && !last.final;
   if (e.interrupted && !e.text && !e.delta) return open ? [...prev.slice(0, -1), { ...last, final: true }] : prev;
@@ -270,8 +278,8 @@ function mergeTranscript(prev: Line[], e: Transcript, nextId: () => number): Lin
 }
 
 // ---------- por turno ----------
-function TurnCall({ chatId, bot, messages, toolName, checkBlocked, level, note, onClose, toRealtime }: Props & {
-  level: SharedValue<number>; note: string; toRealtime?: () => void;
+function TurnCall({ chatId, bot, messages, toolName, checkBlocked, levels, note, onClose, toRealtime }: Props & {
+  levels: Levels; note: string; toRealtime?: () => void;
 }) {
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64000, isMeteringEnabled: true });
   const [state, setState] = useState<CallState>('connecting');
@@ -292,7 +300,7 @@ function TurnCall({ chatId, bot, messages, toolName, checkBlocked, level, note, 
       getMessages: () => latest.current.messages,
       checkBlocked: () => latest.current.checkBlocked(),
       onState: (s) => { setState(s); if (s === 'sending' || s === 'thinking') setErr(''); },
-      onLevel: (v) => level.set(withTiming(v, { duration: 110 })),
+      onLevel: (v) => levels.mic.set(withTiming(v, { duration: 110 })),
       onHeard: setHeard,
       onLine: (role, text) => setLines((prev) => [...prev, { id: ++seq.current, role, text, final: true }].slice(-24)),
       onError: setErr,
@@ -307,7 +315,7 @@ function TurnCall({ chatId, bot, messages, toolName, checkBlocked, level, note, 
       sub.remove();
       c.stop();
     };
-  }, [chatId, recorder, level]);
+  }, [chatId, recorder, levels]);
 
   const waiting = state === 'sending' || state === 'thinking';
   const status = state === 'listening' ? (heard ? 'Ouvindo você…' : 'Pode falar…')
@@ -327,11 +335,12 @@ function TurnCall({ chatId, bot, messages, toolName, checkBlocked, level, note, 
   return (
     <CallScreen
       bot={bot}
-      level={level}
+      levels={levels}
       state={waiting ? 'thinking' : state}
       status={status}
       started={started}
-      sub={note ? `Modo por turno (${note})` : 'Modo por turno: envia quando você pausa'}
+      mode="Por turno"
+      sub={note ? `Por turno: ${note}` : state === 'listening' ? 'Envia quando você faz uma pausa' : ''}
       err={err}
       lines={lines}
       chips={chips}
@@ -351,193 +360,200 @@ function TurnCall({ chatId, bot, messages, toolName, checkBlocked, level, note, 
 // ---------- tela ----------
 type Chip = { label: string; onPress: () => void };
 type ScreenProps = {
-  bot?: Bot; level: SharedValue<number>; state: CallState; status: string; sub?: string; err?: string; started?: number;
+  bot?: Bot; levels: Levels; state: CallState; status: string; mode?: string; sub?: string; err?: string; started?: number;
   lines: Line[]; chips: Chip[]; muted?: boolean; onMute?: () => void; onSwitch?: () => void; switchLabel?: string;
   onText?: (t: string) => void; onClose: () => void;
 };
 
-function CallScreen({ bot, level, state, status, sub, err, started, lines, chips, muted, onMute, onSwitch, switchLabel, onText, onClose }: ScreenProps) {
+// Os modos (checando, tempo real, por turno) só publicam o que mostrar; a janela é uma só. Se cada modo tivesse o seu
+// Modal, a troca de modo dispensaria um e apresentaria outro ao mesmo tempo, o que o iOS não garante.
+let face: ScreenProps | null = null;
+const faceSubs = new Set<() => void>();
+const publish = (p: ScreenProps | null) => {
+  face = p;
+  faceSubs.forEach((f) => f());
+};
+const subscribeFace = (f: () => void) => {
+  faceSubs.add(f);
+  return () => {
+    faceSubs.delete(f);
+  };
+};
+
+function CallScreen(p: ScreenProps) {
+  useEffect(() => {
+    publish(p);
+  });
+  return null;
+}
+
+function CallWindow() {
+  const p = useSyncExternalStore(subscribeFace, () => face, () => face);
+  useEffect(() => () => publish(null), []);
+  const minimized = Boolean(useVoiceCall()?.minimized);
+  const outer = useSafeAreaInsets();
+  if (!p) return null;
+  if (minimized) {
+    return (
+      <CallBubble bot={p.bot} state={p.state} status={p.status} started={p.started} onOpen={() => voiceCall.minimize(false)} onHangup={p.onClose} />
+    );
+  }
+  return (
+    <Modal visible transparent animationType="fade" presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent onRequestClose={() => voiceCall.minimize(true)}>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <StatusBar style="light" />
+        <CallFace {...p} outerTop={outer.top} outerBottom={outer.bottom} />
+      </SafeAreaProvider>
+    </Modal>
+  );
+}
+
+function CallFace({ bot, levels, state, status, mode, sub, err, started, lines, chips, muted, onMute, onSwitch, switchLabel, onText, onClose, outerTop, outerBottom }: ScreenProps & { outerTop: number; outerBottom: number }) {
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const [keys, setKeys] = useState(false);
   const [typed, setTyped] = useState('');
-  const list = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const tint = bot?.color || '#5e5ce6';
-  const avatar = bot?.avatar ? absUrl(bot.avatar) : '';
+  const small = height < 720;
+  const talking = lines.length > 0;
+  const tight = small && keys; // teclado aberto em tela pequena: só o essencial
+  const orb = keys ? 64 : talking ? (small ? 96 : 132) : small ? 132 : 176;
   const submit = () => {
     const v = typed.trim();
     if (!v || !onText) return;
     onText(v);
     setTyped('');
   };
+  // As margens ficam neste View: com behavior="padding" o KeyboardAvoidingView sobrescreve o próprio paddingBottom.
+  // Dentro do Modal os insets podem chegar zerados no primeiro quadro; vale o maior entre os dois.
+  const top = Math.max(insets.top, outerTop) + 8;
+  const bottom = Math.max(insets.bottom, outerBottom, 12) + 4;
   return (
     <View style={s.root}>
-      {avatar ? <Image source={mediaSource(avatar)} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={60} /> : null}
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: tint, opacity: 0.18 }]} />
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,8,14,0.66)' }]} />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1, paddingTop: insets.top + (keys ? 8 : 28), paddingBottom: Math.max(insets.bottom, 16) + 8 }}
-      >
-        <View style={s.hero}>
-          <Orb bot={bot} tint={tint} level={level} state={state} size={keys ? 84 : 148} />
-          <Text style={s.name} numberOfLines={1}>{bot?.name || 'Agent'}</Text>
-          <View style={s.statusRow} accessibilityLiveRegion="polite">
-            {started ? <CallClock started={started} /> : null}
-            <Text style={s.status} numberOfLines={1}>{status}</Text>
-          </View>
-          {sub ? <Text style={s.sub} numberOfLines={2}>{sub}</Text> : null}
-          {err ? <Text style={s.err} numberOfLines={3}>{err}</Text> : null}
-        </View>
-
-        <ScrollView
-          ref={list}
-          style={s.lines}
-          contentContainerStyle={s.linesIn}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
-        >
-          {lines.map((l) => (
-            <Text key={l.id} style={[s.line, l.role === 'user' ? s.lineUser : null, l.final ? null : { opacity: 0.75 }]}>
-              {l.text}
-            </Text>
-          ))}
-        </ScrollView>
-
-        <View style={s.chips}>
-          {chips.map((c) => (
-            <PressableScale key={c.label} onPress={c.onPress} haptics="light" style={s.chip} accessibilityRole="button">
-              <Text style={s.chipTxt}>{c.label}</Text>
+      <CallBackdrop state={state} tint={tint} levels={levels} />
+      <View style={{ flex: 1, paddingTop: top, paddingBottom: bottom }}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+          <View style={s.top}>
+            <PressableScale onPress={() => voiceCall.minimize(true)} haptics="light" scaleTo={0.92} hitSlop={6} accessibilityRole="button" accessibilityLabel="Minimizar ligação">
+              <GlassSurface colorScheme="dark" isInteractive fallbackBg="rgba(255,255,255,0.12)" style={s.topBtn}>
+                <NativeIcon sf="chevron.down" fallback="chevron-down" size={18} color="#ffffff" weight="semibold" />
+              </GlassSurface>
             </PressableScale>
-          ))}
-        </View>
+            <View style={s.who}>
+              <Text style={s.name} numberOfLines={1} maxFontSizeMultiplier={1.2}>{bot?.name || 'Agent'}</Text>
+              <View style={s.metaRow}>
+                {started ? <CallClock started={started} style={s.meta} /> : null}
+                {mode ? <Text style={[s.meta, { flexShrink: 1 }]} numberOfLines={1} maxFontSizeMultiplier={1.2}>{mode}</Text> : null}
+              </View>
+            </View>
+            <View style={s.topBtn} />
+          </View>
 
-        {keys ? (
-          <View style={s.typeRow}>
-            <TextInput
-              autoFocus
-              value={typed}
-              onChangeText={setTyped}
-              onSubmitEditing={submit}
-              submitBehavior="submit"
-              returnKeyType="send"
-              placeholder="Digite durante a ligação…"
-              placeholderTextColor="rgba(255,255,255,0.5)"
-              keyboardAppearance="dark"
-              selectionColor="#ffffff"
-              style={s.input}
+          <View style={[s.hero, talking || keys ? null : { flex: 1, justifyContent: 'center' }]}>
+            {tight ? null : <CallOrb bot={bot} tint={tint} levels={levels} state={state} size={orb} />}
+            <View style={s.statusRow} accessibilityLiveRegion="polite">
+              <View style={[s.dot, { backgroundColor: moodColor(state, tint) }]} />
+              <Text style={[s.status, keys || small ? { fontSize: 21 } : null]} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.2}>{status}</Text>
+            </View>
+            {sub && !keys ? <Text style={s.sub} numberOfLines={2} maxFontSizeMultiplier={1.3}>{sub}</Text> : null}
+            {err ? <Text style={s.err} numberOfLines={3} maxFontSizeMultiplier={1.3}>{err}</Text> : null}
+          </View>
+
+          {talking || keys ? <Transcript lines={lines} compact={keys || small} /> : null}
+
+          {chips.length && !tight ? (
+            <View style={s.chips}>
+              {chips.map((c) => (
+                <PressableScale key={c.label} onPress={c.onPress} haptics="light" accessibilityRole="button">
+                  <GlassSurface colorScheme="dark" isInteractive fallbackBg="rgba(255,255,255,0.14)" style={s.chip}>
+                    <Text style={s.chipTxt} maxFontSizeMultiplier={1.2}>{c.label}</Text>
+                  </GlassSurface>
+                </PressableScale>
+              ))}
+            </View>
+          ) : null}
+
+          {keys ? (
+            <View style={s.typeRow}>
+              <TextInput
+                autoFocus
+                value={typed}
+                onChangeText={setTyped}
+                onSubmitEditing={submit}
+                submitBehavior="submit"
+                returnKeyType="send"
+                placeholder="Digite durante a ligação…"
+                placeholderTextColor="rgba(255,255,255,0.5)"
+                keyboardAppearance="dark"
+                selectionColor="#ffffff"
+                style={s.input}
+              />
+              <PressableScale onPress={submit} disabled={!typed.trim() || !onText} accessibilityLabel="Enviar" style={[s.sendBtn, { opacity: typed.trim() && onText ? 1 : 0.4 }]}>
+                <NativeIcon sf="arrow.up" fallback="arrow-up" size={18} color="#111111" weight="bold" />
+              </PressableScale>
+            </View>
+          ) : null}
+
+          <GlassSurface colorScheme="dark" fallbackBg="rgba(255,255,255,0.1)" style={s.bar}>
+            <Ctl
+              sf={muted ? 'mic.slash.fill' : 'mic.fill'} fallback={muted ? 'mic-off' : 'mic'}
+              label={muted ? 'Ativar' : 'Mudo'} on={muted} disabled={!onMute} onPress={onMute} compact={tight}
             />
-            <PressableScale onPress={submit} disabled={!typed.trim() || !onText} accessibilityLabel="Enviar" style={[s.sendBtn, { opacity: typed.trim() && onText ? 1 : 0.4 }]}>
-              <NativeIcon sf="arrow.up" fallback="arrow-up" size={18} color="#111111" weight="bold" />
-            </PressableScale>
-          </View>
-        ) : null}
-
-        <View style={s.controls}>
-          <RoundBtn
-            sf={muted ? 'mic.slash.fill' : 'mic.fill'} fallback={muted ? 'mic-off' : 'mic'}
-            label={muted ? 'Ativar' : 'Mudo'} on={muted} disabled={!onMute} onPress={onMute}
-          />
-          <RoundBtn sf="keyboard" fallback="keypad" label="Teclado" on={keys} disabled={!onText && !keys} onPress={() => setKeys(!keys)} />
-          <RoundBtn sf="arrow.left.arrow.right" fallback="swap-horizontal" label={switchLabel || 'Modo'} disabled={!onSwitch} onPress={onSwitch} />
-          <RoundBtn sf="phone.down.fill" fallback="call" label="Desligar" danger onPress={onClose} />
-        </View>
-      </KeyboardAvoidingView>
+            <Ctl sf="keyboard" fallback="keypad" label="Teclado" on={keys} disabled={!onText && !keys} onPress={() => setKeys(!keys)} compact={tight} />
+            <Ctl sf="arrow.left.arrow.right" fallback="swap-horizontal" label={switchLabel || 'Modo'} disabled={!onSwitch} onPress={onSwitch} compact={tight} />
+            <Ctl sf="phone.down.fill" fallback="call" label="Desligar" danger onPress={onClose} compact={tight} />
+          </GlassSurface>
+        </KeyboardAvoidingView>
+      </View>
     </View>
   );
 }
 
-/** Avatar com dois halos que crescem com o áudio (microfone ao ouvir, voz do bot ao falar). */
-function Orb({ bot, tint, level, state, size }: { bot?: Bot; tint: string; level: SharedValue<number>; state: CallState; size: number }) {
-  const reduce = useReducedMotion();
-  const breath = useSharedValue(0);
-  // Chamando/pensando não tem nível de áudio: respira. Falando também, para o modo por turno (sem nível do TTS).
-  const breathing = state === 'connecting' || state === 'thinking' || state === 'speaking';
-  const reacts = state === 'listening' || state === 'speaking';
-  useEffect(() => {
-    if (breathing && !reduce) {
-      const d = state === 'speaking' ? 420 : 950;
-      breath.set(withRepeat(withSequence(withTiming(1, { duration: d }), withTiming(0, { duration: d })), -1));
-    } else breath.set(withTiming(0, { duration: 200 }));
-    return () => cancelAnimation(breath);
-  }, [breathing, reduce, state, breath]);
-  const inner = useAnimatedStyle(() => {
-    const l = Math.max(reacts ? level.get() : 0, breath.get() * 0.28);
-    return { opacity: 0.16 + l * 0.4, transform: [{ scale: 1.06 + (reduce ? 0 : l * 0.3) }] };
-  });
-  const outer = useAnimatedStyle(() => {
-    const l = Math.max(reacts ? level.get() : 0, breath.get() * 0.28);
-    return { opacity: l * 0.32, transform: [{ scale: 1.12 + (reduce ? 0 : l * 0.62) }] };
-  });
-  const face = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 + (reduce || state !== 'speaking' ? 0 : level.get() * 0.05) }],
-  }));
-  const color = state === 'error' ? RED : tint;
-  const ring = { position: 'absolute' as const, width: size, height: size, borderRadius: size / 2, backgroundColor: color };
-  return (
-    <View style={{ width: size * 1.5, height: size * 1.4, alignItems: 'center', justifyContent: 'center' }}>
-      <Animated.View style={[ring, outer]} />
-      <Animated.View style={[ring, inner]} />
-      <Animated.View style={[{ opacity: state === 'muted' ? 0.6 : 1 }, face]}>
-        <BotAvatar bot={bot} size={size} />
-      </Animated.View>
-    </View>
-  );
-}
-
-function CallClock({ started }: { started: number }) {
-  const [now, setNow] = useState(started);
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  const sec = Math.max(0, Math.floor((now - started) / 1000));
-  return <Text style={s.clock}>{String(Math.floor(sec / 60)).padStart(2, '0')}:{String(sec % 60).padStart(2, '0')}</Text>;
-}
-
-function RoundBtn({ sf, fallback, label, on, danger, disabled, onPress }: {
-  sf: SFSymbol; fallback: IoniconsName; label: string; on?: boolean; danger?: boolean; disabled?: boolean; onPress?: () => void;
+function Ctl({ sf, fallback, label, on, danger, disabled, compact, onPress }: {
+  sf: SFSymbol; fallback: IoniconsName; label: string; on?: boolean; danger?: boolean; disabled?: boolean; compact?: boolean; onPress?: () => void;
 }) {
   return (
-    <View style={[s.ctl, { opacity: disabled ? 0.35 : 1 }]}>
-      <PressableScale
-        onPress={onPress}
-        disabled={disabled}
-        haptics={danger ? false : 'light'}
-        scaleTo={0.92}
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityState={{ selected: Boolean(on), disabled: Boolean(disabled) }}
-        style={[s.round, { backgroundColor: danger ? RED : on ? '#ffffff' : 'rgba(255,255,255,0.18)' }]}
-      >
-        <NativeIcon sf={sf} fallback={fallback} size={26} color={on && !danger ? '#111111' : '#ffffff'} weight="medium" />
-      </PressableScale>
-      <Text style={s.ctlLabel} numberOfLines={1}>{label}</Text>
-    </View>
+    <PressableScale
+      onPress={onPress}
+      disabled={disabled}
+      haptics={danger ? false : 'light'}
+      scaleTo={0.93}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: Boolean(on), disabled: Boolean(disabled) }}
+      style={[s.ctl, { opacity: disabled ? 0.35 : 1 }]}
+    >
+      <View style={[s.round, danger ? s.danger : { backgroundColor: on ? '#ffffff' : 'rgba(255,255,255,0.13)' }]}>
+        <NativeIcon sf={sf} fallback={fallback} size={danger ? 26 : 22} color={on && !danger ? '#111111' : '#ffffff'} weight="medium" />
+      </View>
+      {compact ? null : <Text style={s.ctlLabel} numberOfLines={1} maxFontSizeMultiplier={1.1}>{label}</Text>}
+    </PressableScale>
   );
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0b0b12', overflow: 'hidden' },
-  hero: { alignItems: 'center', paddingHorizontal: 24 },
-  name: { color: '#ffffff', fontSize: 30, fontWeight: '700', letterSpacing: -0.6, marginTop: 6 },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-  clock: { color: 'rgba(255,255,255,0.6)', fontSize: 16, fontVariant: ['tabular-nums'] },
-  status: { color: 'rgba(255,255,255,0.88)', fontSize: 16, flexShrink: 1 },
-  sub: { color: 'rgba(255,255,255,0.6)', fontSize: 13, marginTop: 6, textAlign: 'center' },
-  err: { color: '#ff9f97', fontSize: 13.5, marginTop: 8, textAlign: 'center' },
-  lines: { flex: 1, marginTop: 14 },
-  linesIn: { paddingHorizontal: 28, paddingVertical: 8, gap: 10, flexGrow: 1, justifyContent: 'flex-end' },
-  line: { color: '#ffffff', fontSize: 16.5, lineHeight: 23 },
-  lineUser: { color: 'rgba(255,255,255,0.58)', textAlign: 'right', paddingLeft: 40 },
-  chips: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8, minHeight: 40, marginVertical: 10 },
-  chip: { backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 999, paddingHorizontal: 18, height: 40, justifyContent: 'center' },
-  chipTxt: { color: '#ffffff', fontSize: 14.5, fontWeight: '600' },
-  typeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, marginBottom: 14 },
-  input: { flex: 1, height: 44, borderRadius: 22, paddingHorizontal: 16, backgroundColor: 'rgba(255,255,255,0.16)', color: '#ffffff', fontSize: 16 },
-  sendBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' },
-  controls: { flexDirection: 'row', justifyContent: 'space-evenly', paddingHorizontal: 12 },
-  ctl: { alignItems: 'center', width: 80, gap: 7 },
-  round: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
-  ctlLabel: { color: 'rgba(255,255,255,0.8)', fontSize: 12.5 },
+  root: { flex: 1, backgroundColor: '#07080f', overflow: 'hidden' },
+  top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10 },
+  topBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  who: { flex: 1, alignItems: 'center' },
+  name: { color: '#ffffff', fontSize: 17, fontWeight: '700', letterSpacing: -0.3 },
+  metaRow: { flexDirection: 'row', gap: 8, marginTop: 1 },
+  meta: { color: 'rgba(255,255,255,0.66)', fontSize: 13, fontVariant: ['tabular-nums'] },
+  hero: { alignItems: 'center', paddingHorizontal: 24, paddingTop: 6 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10, maxWidth: '100%' },
+  dot: { width: 9, height: 9, borderRadius: 5 },
+  status: { color: '#ffffff', fontSize: 27, fontWeight: '700', letterSpacing: -0.7, flexShrink: 1 },
+  sub: { color: 'rgba(255,255,255,0.7)', fontSize: 14, lineHeight: 19, marginTop: 5, textAlign: 'center' },
+  err: { color: '#ffb0a9', fontSize: 14, lineHeight: 19, marginTop: 6, textAlign: 'center' },
+  chips: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  chip: { borderRadius: 22, paddingHorizontal: 18, height: 44, justifyContent: 'center' },
+  chipTxt: { color: '#ffffff', fontSize: 15, fontWeight: '600' },
+  typeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, marginTop: 10 },
+  input: { flex: 1, height: 46, borderRadius: 23, paddingHorizontal: 17, backgroundColor: 'rgba(255,255,255,0.14)', color: '#ffffff', fontSize: 16 },
+  sendBtn: { width: 46, height: 46, borderRadius: 23, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' },
+  bar: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 14, marginTop: 12, paddingVertical: 11, paddingHorizontal: 8, borderRadius: 38 },
+  ctl: { flex: 1, alignItems: 'center', gap: 5 },
+  round: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center' },
+  danger: { backgroundColor: RED, width: 66 },
+  ctlLabel: { color: 'rgba(255,255,255,0.82)', fontSize: 12 },
 });

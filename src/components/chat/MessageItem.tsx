@@ -1,9 +1,10 @@
-import React, { memo, useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { memo } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import type { Bot, Message } from '@/lib/chat/bridge';
 import type { Live } from '@/lib/chat/liveRun';
+import { useNow } from '@/lib/useNow';
 import { provName } from '@/lib/chat/prov';
 import { speak, usePlayState } from '@/lib/chat/media';
 import { LinkedText } from '@/components/links/LinkedText';
@@ -336,26 +337,6 @@ export const MessageItem = memo(function MessageItem({
     </Pressable>
   );
 });
-
-/**
- * Hora atual, atualizada a cada segundo e ao voltar para o app. O horário precisa vir do estado:
- * com o React Compiler, um `Date.now()` lido no render fica em cache e o contador congela.
- */
-export function useNow() {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const tick = () => setNow(Date.now());
-    const x = setInterval(tick, 1000);
-    const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') tick();
-    });
-    return () => {
-      clearInterval(x);
-      sub.remove();
-    };
-  }, []);
-  return now;
-}
 
 const elapsed = (secs: number) =>
   secs < 60 ? `${secs}s` : secs < 3600 ? `${Math.floor(secs / 60)}min ${secs % 60}s` : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}min`;
