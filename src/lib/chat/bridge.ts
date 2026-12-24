@@ -24,7 +24,9 @@ export type Message = {
 };
 export type Chat = {
   id: string; kind?: string; title: string; provider?: string; model?: string; effort?: string; agyModel?: string; agyEffort?: string; dsModel?: string;
-  effModel?: string; effEffort?: string; bot?: string; pinned?: boolean; archived?: boolean; unread?: boolean; running?: boolean; pendingPrompt?: boolean;
+  effModel?: string; effEffort?: string; bot?: string; pinned?: boolean; archived?: boolean; unread?: boolean; pendingPrompt?: any;
+  /** Execução em andamento (started = relógio do servidor) e quantas mensagens esperam na fila. */
+  running?: { started: number; prompt?: string } | null; queued?: number;
   channel?: string; live?: boolean; projectId?: string; project?: any; totals?: { runs: number; cost?: number }; updated?: string; created?: string;
   autoLock?: boolean; tierLock?: boolean; providerLock?: boolean;
 };

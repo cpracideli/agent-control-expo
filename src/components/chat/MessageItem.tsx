@@ -1,8 +1,9 @@
 import React, { memo, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/constants/theme';
 import { NativeIcon, haptic as glassHaptic } from '@/components/glass';
 import type { Bot, Message } from '@/lib/chat/bridge';
+import type { Live } from '@/lib/chat/liveRun';
 import { provName } from '@/lib/chat/prov';
 import { speak, usePlayState } from '@/lib/chat/media';
 import { LinkedText } from '@/components/links/LinkedText';
@@ -336,27 +337,28 @@ export const MessageItem = memo(function MessageItem({
   );
 });
 
-export function useTicker(on = true) {
-  const [, set] = useState(0);
+/**
+ * Hora atual, atualizada a cada segundo e ao voltar para o app. O horário precisa vir do estado:
+ * com o React Compiler, um `Date.now()` lido no render fica em cache e o contador congela.
+ */
+export function useNow() {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!on) return;
-    const x = setInterval(() => set((n) => n + 1), 1000);
-    return () => clearInterval(x);
-  }, [on]);
+    const tick = () => setNow(Date.now());
+    const x = setInterval(tick, 1000);
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') tick();
+    });
+    return () => {
+      clearInterval(x);
+      sub.remove();
+    };
+  }, []);
+  return now;
 }
 
-export type Live = {
-  started: number;
-  texts: string[];
-  tools: any[];
-  delegations: any[];
-  prompts: any[];
-  provider?: string;
-  bot?: string;
-  phase?: string;
-  model?: string;
-  mcp?: any[];
-};
+const elapsed = (secs: number) =>
+  secs < 60 ? `${secs}s` : secs < 3600 ? `${Math.floor(secs / 60)}min ${secs % 60}s` : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}min`;
 
 export function LiveRun({
   live,
@@ -374,8 +376,8 @@ export function LiveRun({
   onStop: () => void;
 }) {
   const t = useTheme();
-  useTicker();
-  const secs = Math.round((Date.now() - live.started) / 1000);
+  const now = useNow();
+  const secs = Math.max(0, Math.floor((now - live.started) / 1000));
   return (
     <View style={s.botWrap}>
       <View style={{ paddingTop: 2 }}>
@@ -399,7 +401,7 @@ export function LiveRun({
           <ActivityIndicator size="small" color={t.accent} />
           <Text style={[s.meta, { color: t.muted }]}>
             {bot && bot.id !== 'default' ? bot.name + ' · ' : ''}
-            {live.phase === 'writing' ? 'escrevendo…' : 'trabalhando…'} {secs}s
+            {live.phase === 'writing' ? 'escrevendo…' : 'trabalhando…'} {elapsed(secs)}
             {live.model ? ' · ' + live.model : ''}
           </Text>
           {live.mcp?.length ? (

@@ -4,7 +4,15 @@ import { AppState } from 'react-native';
 import { fetch as streamFetch } from 'expo/fetch';
 import { authHeaders, notifyUnauthorized } from '@/lib/api';
 
-export type SSEHandle = { close: () => void };
+export type SSEHandle = {
+  close: () => void;
+  /** Reconecta se a conexão estiver muda há mais tempo que o ping da ponte (20 s). */
+  check: () => void;
+};
+
+// A ponte manda ": ping" a cada 20 s. Sem bytes por mais que isso, a conexão morreu sem avisar (troca de rede, proxy).
+const STALE_CHECK_MS = 25000;
+const STALE_WATCHDOG_MS = 50000;
 
 export function openSSE(
   url: string,
@@ -16,6 +24,7 @@ export function openSSE(
   let retry = 1500;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let gen = 0;
+  let lastByte = Date.now();
 
   const dispatch = (block: string) => {
     const data = block
@@ -44,6 +53,7 @@ export function openSSE(
   const connect = async () => {
     if (closed) return;
     const myGen = ++gen;
+    lastByte = Date.now();
     if (timer) {
       clearTimeout(timer);
       timer = null;
@@ -59,6 +69,7 @@ export function openSSE(
       if (r.status === 401) {
         closed = true;
         sub.remove();
+        clearInterval(watchdog);
         opts.onError?.(new Error('SSE 401'));
         notifyUnauthorized();
         return;
@@ -72,6 +83,9 @@ export function openSSE(
       while (!closed && myGen === gen) {
         const { value, done } = await reader.read();
         if (done) break;
+        // Leitura que terminou depois de uma reconexão: descarta, senão um evento velho desfaz o estado novo.
+        if (closed || myGen !== gen) return;
+        lastByte = Date.now();
         buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
         let i;
         while ((i = buf.indexOf('\n\n')) >= 0) {
@@ -85,27 +99,38 @@ export function openSSE(
     scheduleRetry(myGen);
   };
 
-  const sub = AppState.addEventListener('change', (s) => {
-    if (s === 'active' && !closed) {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      retry = 1500;
-      try {
-        ctrl?.abort();
-      } catch {}
-      void connect();
+  const reconnect = () => {
+    if (closed) return;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
     }
+    retry = 1500;
+    const old = ctrl;
+    void connect();
+    try {
+      old?.abort();
+    } catch {}
+  };
+
+  const sub = AppState.addEventListener('change', (s) => {
+    if (s === 'active') reconnect();
   });
+  const watchdog = setInterval(() => {
+    if (AppState.currentState === 'active' && !timer && Date.now() - lastByte > STALE_WATCHDOG_MS) reconnect();
+  }, 10000);
 
   void connect();
 
   return {
+    check: () => {
+      if (timer || Date.now() - lastByte > STALE_CHECK_MS) reconnect();
+    },
     close: () => {
       closed = true;
       gen += 1;
       sub.remove();
+      clearInterval(watchdog);
       if (timer) {
         clearTimeout(timer);
         timer = null;

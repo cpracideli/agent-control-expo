@@ -21,7 +21,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -43,12 +43,13 @@ import { ProvIcon } from '@/components/ProvIcon';
 import { useDock } from '@/lib/dock';
 import { hashToRoute, useNavigateScreen } from '@/lib/ops/nav';
 import { chatApi, eventsUrl, type Bot, type Chat, type Message } from '@/lib/chat/bridge';
-import { openSSE } from '@/lib/chat/sse';
+import { openSSE, type SSEHandle } from '@/lib/chat/sse';
 import { readUriBase64, speak, stopAudio } from '@/lib/chat/media';
 import { channelLabel, chatChannel, isSessionLocked, sessionNotice } from '@/lib/chat/chatChannel';
 import { formatResetInfo, getProviderLimitStatus, isBridgeControlCommand } from '@/lib/chat/providerLimits';
 import { Composer, type ComposerHandle, type PendingFile, type VoiceClip } from '@/components/chat/Composer';
-import { LiveRun, MessageItem, type Live, type MenuItem, type MsgActions } from '@/components/chat/MessageItem';
+import { newLive, reconcileLive, type Live } from '@/lib/chat/liveRun';
+import { LiveRun, MessageItem, type MenuItem, type MsgActions } from '@/components/chat/MessageItem';
 import { BotAvatar } from '@/components/chat/parts';
 import { VoiceCall } from '@/components/voice/VoiceCall';
 import { Badge, IconBtn, ToastHost, confirmAsk, useToast } from '@/components/chat/kit';
@@ -71,6 +72,8 @@ const LAST_CHAT_KEY = 'acp_last_chat';
 const VOICE_KEY = 'acp_voice';
 const DEFAULT_TITLES = ['Nova conversa', 'Conversa web', 'New conversation'];
 const msgCache = new Map<string, { chat: Chat; messages: Message[] }>();
+// Última resposta em andamento vista em cada conversa: ao reabrir, os passos já recebidos voltam junto.
+const liveCache = new Map<string, Live>();
 
 // Polling leve (equivalente ao useLoad do painel com interval).
 function usePoll<T>(fn: (() => Promise<T>) | null, deps: unknown[], interval = 0) {
@@ -164,7 +167,14 @@ function ChatInner() {
   }, [navigation]);
 
   // ---------- dados ----------
-  const chats = usePoll(() => chatApi.chats(), [], 15000);
+  const evSeq = useRef(0); // muda a cada evento do SSE: resposta HTTP pedida antes disso está velha
+  const syncFromList = useRef<(list: Chat[], seq: number) => void>(() => {});
+  const chats = usePoll(async () => {
+    const seq = evSeq.current;
+    const list = await chatApi.chats();
+    if (Array.isArray(list)) syncFromList.current(list, seq);
+    return list;
+  }, [], 15000);
   const providers = usePoll(() => chatApi.providers(), []);
   const usage = usePoll(() => chatApi.usage(), [], 60000);
   const botsL = usePoll(() => chatApi.bots(), [], 60000);
@@ -184,6 +194,15 @@ function ChatInner() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [chatInfo, setChatInfo] = useState<Chat | null>(null);
   const [live, setLive] = useState<Live | null>(null);
+  const liveRef = useRef(live);
+  const liveChat = useRef<string | null>(null); // conversa a que `live` pertence
+  useEffect(() => {
+    liveRef.current = live;
+    const id = liveChat.current;
+    if (!id) return;
+    if (live) liveCache.set(id, live);
+    else liveCache.delete(id);
+  }, [live]);
   const [loadErr, setLoadErr] = useState('');
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [text, setText] = useState('');
@@ -379,14 +398,31 @@ function ChatInner() {
   };
 
   // ---------- histórico + eventos ao vivo ----------
+  // Traz também o estado da execução (running/queued): é o que reidrata o "trabalhando…" ao voltar.
   const loadMessages = useCallback(async (id: string) => {
     try {
-      const r = await chatApi.messages(id);
+      let r: Awaited<ReturnType<typeof chatApi.messages>>;
+      let seq: number;
+      let tries = 0;
+      do {
+        seq = evSeq.current;
+        r = await chatApi.messages(id);
+      } while (seq !== evSeq.current && currentRef.current === id && ++tries < 3);
       msgCache.set(id, r);
       if (currentRef.current === id) {
-        setMessages(r.messages || []);
+        const last = r.messages?.at(-1);
+        const list = r.messages || [];
+        // Evento chegou no meio do pedido: não descarta mensagem mais nova que a resposta.
+        const late = seq !== evSeq.current && liveChat.current === id;
+        setMessages((ms) =>
+          late ? [...list, ...ms.filter((m) => (m.at || '') > (last?.at || '') && !list.some((x) => x.id === m.id))] : list,
+        );
         setChatInfo(r.chat);
         setLoadErr('');
+        if (r.chat && !late && liveChat.current === id) {
+          const at = last?.role === 'user' && last.at ? Date.parse(last.at) : 0;
+          setLive((l) => reconcileLive(l, r.chat, at));
+        }
       }
     } catch (e: any) {
       if (currentRef.current === id) setLoadErr(e.message);
@@ -394,6 +430,17 @@ function ChatInner() {
       if (currentRef.current === id) setLoadingMsgs(false);
     }
   }, []);
+
+  useEffect(() => {
+    syncFromList.current = (list, seq) => {
+      const id = currentRef.current;
+      const c = id && list.find((x) => x.id === id);
+      if (!id || !c || seq !== evSeq.current || liveChat.current !== id) return;
+      if (c.running) setLive((l) => reconcileLive(l, c));
+      // Terminou (ou está na fila) sem o evento chegar: busca o histórico, que resolve os dois casos.
+      else if (liveRef.current || c.queued) void loadMessages(id);
+    };
+  }, [loadMessages]);
 
   const markRead = (id: string) => {
     if (AppState.currentState === 'active') {
@@ -404,9 +451,15 @@ function ChatInner() {
     }
   };
 
+  const sseRef = useRef<SSEHandle | null>(null);
+  const chatsRef = useRef<Chat[]>([]);
+  useEffect(() => {
+    chatsRef.current = webChats;
+  }, [webChats]);
   useEffect(() => {
     let cancelled = false;
     if (!current) {
+      liveChat.current = null;
       const raf = requestAnimationFrame(() => {
         if (cancelled) return;
         setMessages([]);
@@ -419,12 +472,17 @@ function ChatInner() {
       };
     }
     const id = current;
+    let synced = false;
+    liveChat.current = null;
     const cached = msgCache.get(id);
     const raf = requestAnimationFrame(() => {
       if (cancelled || currentRef.current !== id) return;
       setMessages(cached?.messages || []);
       setChatInfo(cached?.chat || null);
-      setLive(null);
+      // Mostra na hora o que a lista já sabe; hello e histórico confirmam em seguida.
+      const row = chatsRef.current.find((c) => c.id === id);
+      liveChat.current = id;
+      if (!synced) setLive(row ? reconcileLive(liveCache.get(id) || null, row) : null);
       setLoadErr('');
       setQueuedAhead(0);
       setMsgSearch('');
@@ -434,23 +492,22 @@ function ChatInner() {
       void loadMessages(id);
     });
 
+    // Um passo recebido prova que há execução, mesmo que o `start` tenha se perdido.
+    const patchLive = (fn: (l: Live) => Live) => setLive((l) => fn(l || newLive(Date.now(), { local: true })));
     const sse = openSSE(eventsUrl(id), (ev) => {
       if (currentRef.current !== id) return;
+      evSeq.current += 1;
       switch (ev.type) {
         case 'hello':
+          if (ev.running) {
+            const mine = liveChat.current === id;
+            const kept = liveCache.get(id) || null;
+            synced = true;
+            liveChat.current = id;
+            setLive((l) => reconcileLive(mine ? l : kept, { running: ev.running, pendingPrompt: ev.prompt }));
+          }
+          // Sem `running` pode ser só a preparação: quem decide é o histórico, que traz também a fila.
           loadMessages(id);
-          setLive(
-            ev.running
-              ? {
-                  started: ev.running.started || Date.now(),
-                  texts: [],
-                  tools: [],
-                  delegations: [],
-                  prompts: ev.prompt ? [ev.prompt] : [],
-                  phase: 'thinking',
-                }
-              : null,
-          );
           break;
         case 'message': {
           setMessages((ms) => (ms.some((m) => m.id === ev.message.id) ? ms : [...ms, ev.message]));
@@ -487,70 +544,49 @@ function ChatInner() {
           );
           break;
         case 'start':
-          setLive({
-            started: Date.now(),
-            texts: [],
-            tools: [],
-            delegations: [],
-            prompts: [],
-            provider: ev.provider,
-            bot: ev.bot,
-            phase: 'thinking',
-          });
+          setLive(newLive(Date.now(), { local: true, provider: ev.provider, bot: ev.bot }));
           setQueuedAhead((q) => Math.max(0, q - 1));
           tracesL.reload();
           break;
         case 'init':
-          setLive((l) => l && { ...l, model: ev.model, mcp: ev.mcp });
+          patchLive((l) => ({ ...l, model: ev.model, mcp: ev.mcp }));
           break;
         case 'text':
-          setLive((l) => l && { ...l, texts: [...l.texts, ev.text], phase: 'writing' });
+          patchLive((l) => ({ ...l, texts: [...l.texts, ev.text], phase: 'writing' }));
           break;
         case 'tool':
-          setLive(
-            (l) =>
-              l && {
-                ...l,
-                tools: [...l.tools, { id: ev.id, name: ev.name, input: ev.input, t0: Date.now() }],
-                phase: 'thinking',
-              },
-          );
+          patchLive((l) => ({
+            ...l,
+            tools: [...l.tools, { id: ev.id, name: ev.name, input: ev.input, t0: Date.now() }],
+            phase: 'thinking',
+          }));
           break;
         case 'tool_result':
-          setLive(
-            (l) =>
-              l && {
-                ...l,
-                tools: l.tools.map((x) =>
-                  x.id === ev.id
-                    ? { ...x, result: ev.text, isError: ev.isError, ms: x.t0 ? Date.now() - x.t0 : undefined }
-                    : x,
-                ),
-                phase: 'thinking',
-              },
-          );
+          patchLive((l) => ({
+            ...l,
+            tools: l.tools.map((x) =>
+              x.id === ev.id
+                ? { ...x, result: ev.text, isError: ev.isError, ms: x.t0 ? Date.now() - x.t0 : undefined }
+                : x,
+            ),
+            phase: 'thinking',
+          }));
           break;
         case 'delegation':
-          setLive(
-            (l) =>
-              l && {
-                ...l,
-                delegations: l.delegations.some((d) => d.id === ev.ask.id)
-                  ? l.delegations.map((d) => (d.id === ev.ask.id ? ev.ask : d))
-                  : [...l.delegations, ev.ask],
-              },
-          );
+          patchLive((l) => ({
+            ...l,
+            delegations: l.delegations.some((d) => d.id === ev.ask.id)
+              ? l.delegations.map((d) => (d.id === ev.ask.id ? ev.ask : d))
+              : [...l.delegations, ev.ask],
+          }));
           break;
         case 'prompt':
-          setLive(
-            (l) =>
-              l && {
-                ...l,
-                prompts: l.prompts.some((p) => p.id === ev.prompt.id)
-                  ? l.prompts.map((p) => (p.id === ev.prompt.id ? ev.prompt : p))
-                  : [...l.prompts, ev.prompt],
-              },
-          );
+          patchLive((l) => ({
+            ...l,
+            prompts: l.prompts.some((p) => p.id === ev.prompt.id)
+              ? l.prompts.map((p) => (p.id === ev.prompt.id ? ev.prompt : p))
+              : [...l.prompts, ev.prompt],
+          }));
           glassHaptic.medium();
           chats.reload();
           break;
@@ -565,9 +601,11 @@ function ChatInner() {
         default:
       }
     });
+    sseRef.current = sse;
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf);
+      sseRef.current = null;
       sse.close();
     };
   }, [current]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -582,6 +620,14 @@ function ChatInner() {
     });
     return () => sub.remove();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // voltar para a aba do Chat: mesma sincronização (e reconecta o stream se ele ficou mudo)
+  useFocusEffect(
+    useCallback(() => {
+      sseRef.current?.check();
+      if (currentRef.current) void loadMessages(currentRef.current);
+    }, [loadMessages]),
+  );
 
   // ---------- derivados ----------
   const info: Chat | null =
