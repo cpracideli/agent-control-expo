@@ -44,10 +44,11 @@ import { chatApi, eventsUrl, type Bot, type Chat, type Message } from '@/lib/cha
 import { openSSE } from '@/lib/chat/sse';
 import { readUriBase64, speak, stopAudio } from '@/lib/chat/media';
 import { channelLabel, chatChannel, isSessionLocked, sessionNotice } from '@/lib/chat/chatChannel';
-import { getProviderLimitStatus, isBridgeControlCommand } from '@/lib/chat/providerLimits';
+import { formatResetInfo, getProviderLimitStatus, isBridgeControlCommand } from '@/lib/chat/providerLimits';
 import { Composer, type ComposerHandle, type PendingFile, type VoiceClip } from '@/components/chat/Composer';
 import { LiveRun, MessageItem, type Live, type MenuItem, type MsgActions } from '@/components/chat/MessageItem';
 import { BotAvatar } from '@/components/chat/parts';
+import { VoiceCall } from '@/components/voice/VoiceCall';
 import { Badge, IconBtn, ToastHost, confirmAsk, useToast } from '@/components/chat/kit';
 import {
   ActionMenu,
@@ -270,6 +271,12 @@ function ChatInner() {
     setVoiceModeState(on);
     if (!on) stopAudio();
   };
+  // Ligação com o bot (tela cheia); guarda a conversa em que começou.
+  const [callChat, setCallChat] = useState<string | null>(null);
+  const callRef = useRef(false);
+  useEffect(() => {
+    callRef.current = Boolean(callChat);
+  }, [callChat]);
   const speakRef = useRef({ voiceMode, lastVoice: false });
   useEffect(() => {
     speakRef.current.voiceMode = voiceMode;
@@ -448,7 +455,8 @@ function ChatInner() {
           if (ev.message.role === 'assistant') {
             markRead(id);
             const sp = speakRef.current;
-            if (!ev.message.error && !ev.message.stopped && ev.message.text && (sp.voiceMode || sp.lastVoice)) {
+            // Durante a ligação quem fala é a própria tela de ligação.
+            if (!callRef.current && !ev.message.error && !ev.message.stopped && ev.message.text && (sp.voiceMode || sp.lastVoice)) {
               speak(ev.message.id, id, ev.message.tts).catch(() => {});
             }
           }
@@ -714,6 +722,32 @@ function ChatInner() {
     }
   };
 
+  const startCall = async () => {
+    glassHaptic.medium();
+    Keyboard.dismiss();
+    stopAudio();
+    try {
+      let id = current;
+      if (!id) {
+        const c = await chatApi.newWeb({});
+        id = c.id;
+        emptyDrafts.current.add(c.id);
+        switchChat(c.id);
+        chats.reload();
+      }
+      speakRef.current.lastVoice = false;
+      setCallChat(id);
+    } catch (e: any) {
+      toast(e.message, 'err');
+    }
+  };
+  const callBlocked = () => {
+    const blocked = getProviderLimitStatus(usage.data, info, providers.data, Date.now());
+    if (!blocked) return '';
+    const r = formatResetInfo(blocked.resetsAt, Date.now());
+    return 'Limite de uso do provedor atingido' + (r?.countdown ? ` (libera em ${r.countdown})` : '') + '.';
+  };
+
   const change = async (b: any) => {
     if (!current) return;
     if (lockHint && (b.reset || ('bot' in b && b.bot !== info?.bot))) {
@@ -974,7 +1008,7 @@ function ChatInner() {
     },
     { icon: 'arrow-undo-outline', label: 'Checkpoints e desfazer', onPress: () => setUndoOpen(true) },
     { icon: 'desktop-outline', label: 'Abrir Computador ao Vivo', onPress: () => navigateScreen('computer') },
-    { icon: 'call-outline', label: 'Ligações (ligar com IA)', onPress: () => navigateScreen('calls') },
+    { icon: 'call-outline', label: 'Ligações do WhatsApp (IA)', onPress: () => navigateScreen('calls') },
     info && { icon: 'trash-outline', label: 'Apagar conversa', danger: true, onPress: () => remove(info) },
   ];
 
@@ -1203,6 +1237,20 @@ function ChatInner() {
       </GestureDetector>
 
       <GlassGroup spacing={6} pointerEvents="box-none" style={s.headRight}>
+        <Pressable
+          onPress={startCall}
+          accessibilityRole="button"
+          accessibilityLabel={`Ligar para ${activeBot?.name || 'o bot'}`}
+          style={({ pressed }) => ({
+            opacity: pressed ? 0.78 : 1,
+            transform: [{ scale: pressed ? 0.94 : 1 }],
+          })}
+        >
+          <GlassSurface isInteractive style={s.circleBtn}>
+            <NativeIcon sf="phone.fill" fallback="call" size={17} color={t.text} weight="medium" />
+          </GlassSurface>
+        </Pressable>
+
         <Pressable
           onPress={() => newChat()}
           accessibilityRole="button"
@@ -1619,6 +1667,16 @@ function ChatInner() {
         </Animated.View>
       </GestureDetector>
       </Animated.View>
+      {callChat ? (
+        <VoiceCall
+          chatId={callChat}
+          bot={activeBot}
+          messages={messages}
+          toolName={live?.tools.length ? live.tools[live.tools.length - 1].name : ''}
+          checkBlocked={callBlocked}
+          onClose={() => setCallChat(null)}
+        />
+      ) : null}
       <ModelPickerSheet
         visible={showModel}
         chat={info}

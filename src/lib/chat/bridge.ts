@@ -61,6 +61,7 @@ export const chatApi = {
   addDraft: (b: any) => post('/bridge/drafts', b),
   saveLocalMemory: (b: any) => put('/bridge/memory/local', b),
   callSummaryAction: (id: string, action: string, body: any = {}) => post<any>('/bridge/call-summaries/' + enc(id) + '/actions/' + enc(action), body),
+  voiceStatus: () => api<{ realtime: boolean; voice?: string; reason?: string }>('GET', '/bridge/voice/status'),
   aiCalls: () => api<any>('GET', '/bridge/calls/ai', undefined, {}),
   aiCallStart: (b: any) => post<any>('/bridge/calls/ai', b),
   aiCallEnd: (id: string) => del('/bridge/calls/ai/' + enc(id)),
