@@ -1,6 +1,5 @@
 // Endpoints das telas Bots / Schedules / Workflows (espelham `bridge.*` de api.js).
-import { del, get, patch, post, put } from '@/lib/api';
-import { getBaseUrl } from '@/lib/api';
+import { del, get, getBaseUrl, patch, post, put } from '@/lib/api';
 
 const enc = encodeURIComponent;
 

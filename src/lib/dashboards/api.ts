@@ -1,5 +1,6 @@
 // Endpoints de Páginas / Mini-Apps (espelham bridge.pages* de agent-control-panel/src/api.js).
 import { api, del, get, getBaseUrl, patch, post, put } from '@/lib/api';
+import { isPageDataMethod, pageDataPath } from '@/lib/dashboards/pageDataBridge';
 
 const enc = encodeURIComponent;
 
@@ -32,10 +33,10 @@ export const pagesApi = {
   patchData: (id: string, data: any) => patch<any>('/bridge/pages/' + enc(id) + '/data', data),
   // Atende uma chamada do window.PageData da prévia (GET/PUT/PATCH em /pages/<id>/data da própria página).
   dataRpc: (id: string, method: string, body?: any) => {
-    const m = String(method || '').toUpperCase();
-    if (!['GET', 'PUT', 'PATCH'].includes(m)) return Promise.reject(new Error('método inválido'));
-    const path = '/bridge/pages/' + enc(id) + '/data';
-    return m === 'GET' ? api('GET', path) : api(m, path, body && typeof body === 'object' ? body : {});
+    if (!isPageDataMethod(method)) return Promise.reject(new Error('Método não permitido'));
+    let path: string;
+    try { path = pageDataPath(id); } catch (e) { return Promise.reject(e); }
+    return method === 'GET' ? api('GET', path) : api(method, path, body && typeof body === 'object' ? body : {});
   },
   chats: () => get<any[]>('/bridge/chats'),
   startTask: (b: any) => post<any>('/bridge/tasks', b),

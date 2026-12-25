@@ -67,6 +67,15 @@ export function useNavigateScreen() {
   );
 }
 
+// Um '%' solto num link vindo do chat não pode derrubar o app (decodeURIComponent lança URIError).
+const safeDecode = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
 // Converte hashes do painel web (#/board/ID, #/chat/ID, #/inbox?draft=X…) em rotas do Expo Router.
 export function hashToRoute(href?: string, dock?: readonly string[]): Href | null {
   const raw = String(href || '');
@@ -82,9 +91,9 @@ export function hashToRoute(href?: string, dock?: readonly string[]): Href | nul
     .filter(Boolean)
     .forEach((kv) => {
       const [a, b = ''] = kv.split('=');
-      params[decodeURIComponent(a)] = decodeURIComponent(b);
+      params[safeDecode(a)] = safeDecode(b);
     });
-  const id = rest.length ? decodeURIComponent(rest.join('/')) : '';
+  const id = rest.length ? safeDecode(rest.join('/')) : '';
   const map: Record<string, string> = {
     traces: 'command',
     dashboards: 'dashboards',

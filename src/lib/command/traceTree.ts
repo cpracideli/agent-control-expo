@@ -3,7 +3,6 @@
 // tempos do waterfall/gargalos, rotas e formatação. Lógica mantida 1:1; cores CSS viraram hex.
 import { theme } from '@/constants/theme';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 export type Span = any;
 export type Trace = any;
 
