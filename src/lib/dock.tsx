@@ -11,6 +11,8 @@ export const MIN_DOCK = 1;
 export const MAX_DOCK = 5;
 
 const DOCK_STORAGE_KEY = 'acp_dock';
+// '1' = o último salvamento não chegou ao servidor; '0' = sincronizado; ausente = versão antiga do app.
+const DOCK_PENDING_KEY = 'acp_dock_pending';
 
 export type DockItemDef = {
   id: string;
@@ -302,6 +304,16 @@ const DockCtx = createContext<DockContextValue>({
   getItem: (id) => DOCK_BY_ID[id],
 });
 
+// true só quando o servidor confirmou que gravou (o painel responde synced:false se a ponte não tem /prefs).
+async function pushDock(dock: string[]): Promise<boolean> {
+  try {
+    const r = await api<{ synced?: boolean }>('PUT', '/prefs', { dock });
+    return r?.synced !== false;
+  } catch {
+    return false;
+  }
+}
+
 export function DockProvider({ children }: { children: React.ReactNode }) {
   const { authed } = useAuth();
   const [dock, setDock] = useState<string[]>(DEFAULT_DOCK);
@@ -344,25 +356,29 @@ export function DockProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!authed || !ready) return;
     let alive = true;
-    api<{ dock?: unknown }>('GET', '/prefs')
-      .then((res) => {
-        if (!alive) return;
-        if (Array.isArray(res?.dock) && res.dock.length) {
-          const remote = normalizeDock(res.dock);
-          const local = localDockRef.current;
-          const localHasNewTabs = Boolean(
-            local && (local.includes('hoje') || local.includes('projects')),
-          );
-          if (!local || (!localHasNewTabs && !isSameDock(local, remote))) {
-            localDockRef.current = remote;
-            setDock((prev) => (isSameDock(prev, remote) ? prev : remote));
-            AsyncStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(remote)).catch(() => {});
-          }
-        }
-      })
-      .catch(() => {
-        // Offline ou servidor antigo sem /prefs: mantém cache local.
-      });
+    const atStart = localDockRef.current;
+    (async () => {
+      const local = atStart;
+      const flag = await AsyncStorage.getItem(DOCK_PENDING_KEY).catch(() => null);
+      // Servidores antigos recusavam 'hoje'/'projects': um dock local com essas abas e sem marca nunca foi enviado.
+      const pending = flag === '1' || (flag === null && Boolean(local && (local.includes('hoje') || local.includes('projects'))));
+      if (!alive || localDockRef.current !== atStart) return;
+      if (local && pending) {
+        const ok = await pushDock(local);
+        if (localDockRef.current === atStart) await AsyncStorage.setItem(DOCK_PENDING_KEY, ok ? '0' : '1').catch(() => {});
+        return;
+      }
+      const res = await api<{ dock?: unknown }>('GET', '/prefs');
+      // Se o usuário salvou outro dock enquanto a resposta vinha, o dele vence.
+      if (!alive || localDockRef.current !== atStart || !Array.isArray(res?.dock) || !res.dock.length) return;
+      const remote = normalizeDock(res.dock);
+      if (local && isSameDock(local, remote)) return;
+      localDockRef.current = remote;
+      setDock((prev) => (isSameDock(prev, remote) ? prev : remote));
+      AsyncStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(remote)).catch(() => {});
+    })().catch(() => {
+      // Offline ou servidor antigo sem /prefs: mantém cache local.
+    });
     return () => {
       alive = false;
     };
@@ -374,14 +390,10 @@ export function DockProvider({ children }: { children: React.ReactNode }) {
     localDockRef.current = normalized;
     setDock(normalized);
     await AsyncStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(normalized)).catch(() => {});
-    try {
-      await api('PUT', '/prefs', { dock: normalized });
-      return { synced: true, dock: normalized };
-    } catch {
-      return { synced: false, dock: normalized };
-    } finally {
-      setSaving(false);
-    }
+    const synced = await pushDock(normalized);
+    if (localDockRef.current === normalized) await AsyncStorage.setItem(DOCK_PENDING_KEY, synced ? '0' : '1').catch(() => {});
+    setSaving(false);
+    return { synced, dock: normalized };
   }, []);
 
   const resetDock = useCallback(() => saveDock(DEFAULT_DOCK), [saveDock]);
