@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import {
@@ -10,6 +11,7 @@ import {
   setSession,
   setUnauthorizedHandler,
 } from './api';
+import { BOOT_TIMEOUT_MS, isServerUnreachable, withTimeout } from './authBoot';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -84,6 +86,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     coolify: false,
   });
   const unauthGuardRef = useRef(false);
+  // Abriu com sessão salva, mas sem conseguir falar com o servidor: falta confirmar com GET /me.
+  const [unverified, setUnverified] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -106,12 +110,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       let authed = false;
       let user: AuthUser = null;
       let coolify = false;
+      let offline = false;
       try {
         const cfg = await loadConfig();
         baseUrl = cfg.baseUrl;
         if (cfg.baseUrl && cfg.session) {
           try {
-            const me = await api<MeResponse>('GET', '/me');
+            const me = await withTimeout(api<MeResponse>('GET', '/me'), BOOT_TIMEOUT_MS);
             if (me && me.ok === false) {
               authed = false;
               await setSession('');
@@ -123,7 +128,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               }
             }
           } catch (e: any) {
-            authed = false;
+            // Sem rede ou servidor fora do ar: mantém a sessão salva em vez de voltar ao login.
+            offline = isServerUnreachable(e);
+            authed = offline;
             if (e?.status === 401) {
               await setSession('');
             }
@@ -134,6 +141,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } finally {
         if (alive) {
           setSt({ ready: true, baseUrl, authed, user, coolify });
+          setUnverified(offline);
         }
       }
     })();
@@ -142,6 +150,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       alive = false;
     };
   }, []);
+
+  // Confirma a sessão assim que o servidor voltar (a cada 15 s ou ao reabrir o app). 401 cai no handler acima.
+  useEffect(() => {
+    if (!unverified || !st.authed) return;
+    let alive = true;
+    let busy = false;
+    const check = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const me = await api<MeResponse>('GET', '/me');
+        if (!alive) return;
+        setUnverified(false);
+        if (me && me.ok === false) {
+          await setSession('');
+          setSt((s) => ({ ...s, authed: false, user: null, coolify: false }));
+          return;
+        }
+        const user = me && (me.email || me.name || me.picture) ? { email: me.email, name: me.name, picture: me.picture } : null;
+        setSt((s) => (s.authed ? { ...s, user, coolify: Boolean(me?.coolify) } : s));
+      } catch {
+        // Continua sem servidor: tenta de novo no próximo ciclo.
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = setInterval(() => void check(), 15000);
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void check();
+    });
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [unverified, st.authed]);
 
   const login = useCallback(async (url: string, password: string) => {
     const prevUrl = getBaseUrl();

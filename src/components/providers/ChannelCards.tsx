@@ -389,7 +389,7 @@ export function ShortcutsCard() {
         </View>
       ) : null}
       <Hint>
-        No app Atalhos (iOS): ação "Obter Conteúdo do URL" → método POST → cabeçalho Authorization: Bearer SEU_TOKEN →
+        No app Atalhos (iOS): ação &quot;Obter Conteúdo do URL&quot; → método POST → cabeçalho Authorization: Bearer SEU_TOKEN →
         JSON:
       </Hint>
       <Text selectable style={ops.pre}>
